@@ -50,6 +50,11 @@ func ClassifyStatus(status int) (FailureKind, bool) {
 		return FailureAuth, true
 	case status == http.StatusForbidden:
 		return FailureForbidden, true
+	// An upstream billed per request says an account has no credit left
+	// with a 402 (DeepSeek's insufficient balance); another account may
+	// have some. The subscriptions never send it.
+	case status == http.StatusPaymentRequired:
+		return FailureForbidden, true
 	case status == 529 || status >= 500:
 		return FailureServer, true
 	}

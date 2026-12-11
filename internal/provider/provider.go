@@ -16,6 +16,11 @@
 //	                             backend's Responses API
 //	internal/provider/google     a Google account's Gemini, over the Code
 //	                             Assist backend gemini-cli signs in to
+//	internal/provider/deepseek   a DeepSeek API key, over DeepSeek's
+//	                             Anthropic-compatible endpoint
+//
+// The Messages answer itself — its usage, its events — is read the same way
+// for every upstream that answers in it: internal/provider/messages.
 //
 // A new provider is a new package implementing both, wired in by the HTTP
 // layer. Nothing in the relay changes: the gateway runs one relay per

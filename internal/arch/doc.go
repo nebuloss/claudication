@@ -10,16 +10,17 @@
 //	                  testenv handover
 //	1  records        store store/recordings config provider relay/passes
 //	                  api/anthropic api/openai api/gemini
-//	2  accounts       pool provider/anthropic provider/openai provider/google
-//	                  service/accounts service/availability service/usage
-//	                  service/uptime service/capture
+//	2  wires          provider/messages
+//	3  accounts       pool provider/anthropic provider/openai provider/google
+//	                  provider/deepseek service/accounts service/availability
+//	                  service/usage service/uptime service/capture
 //	                  service/clientconfig
-//	3  relay          relay
-//	4  services       service/titles service/models
-//	5  HTTP plumbing  httpapi/httpx
-//	6  HTTP surfaces  httpapi/gateway httpapi/admin httpapi/web httpapi/agent
-//	7  composition    httpapi
-//	8  binary         cmd/claudication
+//	4  relay          relay
+//	5  services       service/titles service/models
+//	6  HTTP plumbing  httpapi/httpx
+//	7  HTTP surfaces  httpapi/gateway httpapi/admin httpapi/web httpapi/agent
+//	8  composition    httpapi
+//	9  binary         cmd/claudication
 //
 // Read upward, that is the path of a request: the binary starts the
 // composition root, which hands each HTTP surface the services it uses; the
@@ -32,7 +33,9 @@
 // topic, below everything that writes. store/recordings is recorded content
 // kept on disk, a file of its own beside the store's, and service/capture the
 // recorder that fills it; the relay knows it only as a relay.Tap on a
-// request's context. mcp is the Model Context Protocol's wire, which knows nothing of
+// request's context. provider/messages is the reading of a Messages answer,
+// shared by the upstreams that answer in it, Anthropic and DeepSeek, which
+// sit on the layer above it and may not import each other. mcp is the Model Context Protocol's wire, which knows nothing of
 // the gateway; httpapi/agent is the gateway's MCP server built on it, and
 // service/clientconfig writes a client's files from the committed ones, for
 // the admin page and the agent alike.

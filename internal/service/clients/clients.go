@@ -215,6 +215,8 @@ func ProviderTitle(provider string) string {
 		return "ChatGPT"
 	case "google":
 		return "Gemini"
+	case "deepseek":
+		return "DeepSeek"
 	}
 	return provider
 }

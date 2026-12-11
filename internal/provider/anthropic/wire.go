@@ -15,8 +15,8 @@ import (
 	"net/http"
 	"strings"
 
-	"claudication/internal/anthropicwire"
 	"claudication/internal/provider"
+	"claudication/internal/provider/messages"
 )
 
 // BaseURL is where requests go.
@@ -118,48 +118,11 @@ func (Provider) ModelsRequest(rawQuery string, _ provider.Credential) (string, s
 // ModelList implements provider.Wire. The gateway's list shape is this one's.
 func (Provider) ModelList(body []byte) ([]byte, error) { return body, nil }
 
-// Meter implements provider.Wire. Which reader can recover the usage depends
-// on the shape of the answer, not on what the caller asked for: a request
-// with "stream": true that fails before the stream starts comes back as plain
-// JSON.
+// Meter implements provider.Wire: the Messages answer, read as every
+// upstream speaking it is (internal/provider/messages).
 func (Provider) Meter(contentType string, into provider.Reading) provider.Meter {
-	if strings.Contains(contentType, "text/event-stream") {
-		s := newSSEScanner(into.Usage, into.StreamError)
-		s.firstContent = into.FirstContent
-		return s
-	}
-	return newJSONUsage(into.Usage)
+	return messages.Meter(contentType, into)
 }
 
 // Event implements provider.Wire for the Messages stream.
-func (Provider) Event(name []byte) provider.EventKind {
-	switch {
-	case quietEvent(name):
-		return provider.EventQuiet
-	case string(name) == anthropicwire.EventError:
-		return provider.EventError
-	case settlingEvent(name):
-		return provider.EventSettling
-	}
-	return provider.EventContent
-}
-
-// settlingEvent reports whether an event finishes a block or the answer: a
-// stream that has got this far is not stalled at its start.
-func settlingEvent(name []byte) bool {
-	switch string(name) {
-	case anthropicwire.EventContentBlockStop, anthropicwire.EventMessageDelta, anthropicwire.EventMessageStop:
-		return true
-	}
-	return false
-}
-
-// quietEvent reports whether an SSE event name carries no content: the ones
-// the upstream sends before it has produced anything.
-func quietEvent(name []byte) bool {
-	switch string(name) {
-	case anthropicwire.EventMessageStart, anthropicwire.EventContentBlockStart, anthropicwire.EventPing:
-		return true
-	}
-	return false
-}
+func (Provider) Event(name []byte) provider.EventKind { return messages.Event(name) }

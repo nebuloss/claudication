@@ -48,6 +48,7 @@ import (
 	"claudication/internal/pool"
 	"claudication/internal/provider"
 	"claudication/internal/provider/anthropic"
+	"claudication/internal/provider/deepseek"
 	"claudication/internal/provider/google"
 	chatgpt "claudication/internal/provider/openai"
 	"claudication/internal/relay"
@@ -274,7 +275,7 @@ func (s *Server) buildServices(ctx context.Context) *titles.Titler {
 	// below: the pool is handed each one's token refresh, the poller each
 	// one's usage endpoint, the recorder each one's error vocabulary and the
 	// relay its wire, and none of them knows whose they are.
-	s.providers = provider.Registry{anthropic.Accounts{}, chatgpt.Accounts{}, google.Accounts{}}
+	s.providers = provider.Registry{anthropic.Accounts{}, chatgpt.Accounts{}, google.Accounts{}, deepseek.Accounts{}}
 
 	// What each request cost, classified in the vocabulary of the provider
 	// that answered and credited to the key's budget. A request no account
@@ -372,7 +373,21 @@ func (s *Server) buildServices(ctx context.Context) *titles.Titler {
 		StallTimeout: 0,
 		Client:       relayClient,
 	}
-	s.relays = map[string]*relay.Relay{anthropic.ID: s.relay, chatgpt.ID: openaiRelay, google.ID: googleRelay}
+	deepseekRelay := &relay.Relay{
+		Wire:   deepseek.Provider{},
+		Pool:   s.pool,
+		Log:    log,
+		Passes: passes.DeepSeek(passes.Options{Log: log}),
+		// No stall hold: it was measured on Anthropic's streams, and a
+		// DeepSeek request that waits under load is sent keep-alive comments
+		// for minutes before it starts (internal/provider/deepseek), which a
+		// hold would read as a stall and send again.
+		StallTimeout: 0,
+		Client:       relayClient,
+	}
+	s.relays = map[string]*relay.Relay{
+		anthropic.ID: s.relay, chatgpt.ID: openaiRelay, google.ID: googleRelay, deepseek.ID: deepseekRelay,
+	}
 
 	s.uptime = &uptime.Sampler{
 		Store:     st,
@@ -450,7 +465,7 @@ func (s *Server) buildHandlers(titler *titles.Titler) {
 		// Read at call time: the checker is made below, before anything asks.
 		Failing: func(accountID, model string) bool { return s.availability.Failing(accountID, model) },
 		Config:  cfg, Log: log, Store: st, Settings: st, Pool: s.pool,
-		Relays:     []*relay.Relay{s.relays[anthropic.ID], s.relays[chatgpt.ID], s.relays[google.ID]},
+		Relays:     []*relay.Relay{s.relays[anthropic.ID], s.relays[chatgpt.ID], s.relays[google.ID], s.relays[deepseek.ID]},
 		HTTPClient: s.httpClient,
 	})
 	s.models.Announce(s.hub)
@@ -526,6 +541,12 @@ func (s *Server) buildHandlers(titler *titles.Titler) {
 // the stream. count_tokens has no path on ChatGPT or Gemini; the translation
 // answers it with an estimate that says it is one, and the gateway never
 // relays it.
+//
+// DeepSeek is reached as Claude is, at /anthropic/v1/messages on its own
+// address: Messages as it came, Responses and the Gemini API translated into
+// Messages. Its count_tokens has no path, since DeepSeek documents none, and
+// is refused saying so; the Gemini API's countTokens is estimated as for
+// Claude.
 func (s *Server) upstreams() map[string]gateway.Upstream {
 	return map[string]gateway.Upstream{
 		anthropic.ID: {
@@ -554,6 +575,17 @@ func (s *Server) upstreams() map[string]gateway.Upstream {
 				"/v1/responses":         google.StreamPath,
 				geminiapi.StreamRoute:   google.StreamPath,
 				geminiapi.GenerateRoute: google.StreamPath,
+			},
+		},
+		// Messages as it came, the others translated into it as for Claude.
+		// No count_tokens: DeepSeek documents none.
+		deepseek.ID: {
+			Relay: s.relays[deepseek.ID], Title: "DeepSeek", Native: anthropicapi.ID, FitOutput: passes.FitMaxTokens,
+			Paths: map[string]string{
+				"/v1/messages":          deepseek.MessagesPath,
+				"/v1/responses":         deepseek.MessagesPath,
+				geminiapi.StreamRoute:   deepseek.MessagesPath,
+				geminiapi.GenerateRoute: deepseek.MessagesPath,
 			},
 		},
 	}
@@ -1059,7 +1091,7 @@ func (s *Server) Serve(ctx context.Context, h Handoff) error {
 // modeSwitches are the model list's mode switches, in its providers' order.
 func modeSwitches(m *modelsvc.Catalog) []*settings.Switch {
 	var out []*settings.Switch
-	for _, p := range []string{anthropic.ID, chatgpt.ID, google.ID} {
+	for _, p := range []string{anthropic.ID, chatgpt.ID, google.ID, deepseek.ID} {
 		if sw := m.Modes()[p]; sw != nil {
 			out = append(out, sw)
 		}

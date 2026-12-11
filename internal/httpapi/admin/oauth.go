@@ -301,6 +301,64 @@ func (s *Admin) handleOAuthComplete(w http.ResponseWriter, r *http.Request) {
 	s.storeConsent(w, r, prov, attempt, res)
 }
 
+// handleKeyConnect adds an account by its API key (provider.KeyLogin), or,
+// with account_id, gives a stored one a new key. The provider tries the key
+// before anything is stored.
+//
+// A key names nobody, so a reconnect is not checked against who approved,
+// as a sign-in is: the operator choosing the account is what says whose the
+// new key is, and the account keeps its identity. A new key is known by its
+// fingerprint, so the same key pasted twice renews the one account.
+func (s *Admin) handleKeyConnect(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Provider  string `json:"provider"`
+		Key       string `json:"key"`
+		AccountID string `json:"account_id"`
+	}
+	if !httpx.DecodeJSON(w, r, &body) {
+		return
+	}
+	prov, ok := s.providerFor(w, body.Provider)
+	if !ok {
+		return
+	}
+	keyed, ok := prov.(provider.KeyLogin)
+	if !ok {
+		httpx.WriteError(w, http.StatusBadRequest, "unsupported_provider",
+			"the "+body.Provider+" provider signs in another way")
+		return
+	}
+	var target store.Account
+	if body.AccountID != "" {
+		acct, err := s.store.Account(r.Context(), body.AccountID)
+		if errors.Is(err, store.ErrAccountNotFound) {
+			httpx.WriteError(w, http.StatusNotFound, httpx.KindNotFound, "no such account")
+			return
+		}
+		if err != nil {
+			httpx.Internal(w, s.log, "read the account", err)
+			return
+		}
+		if acct.Provider != body.Provider {
+			httpx.WriteError(w, http.StatusBadRequest, "unsupported_provider",
+				"that account belongs to another provider")
+			return
+		}
+		target = acct
+	}
+	res, err := keyed.Connect(r.Context(), s.httpClient, body.Key)
+	if err != nil {
+		// Never the key: what the provider said about it is enough.
+		s.log.Warn("API key refused", "provider", body.Provider, "err", err)
+		httpx.WriteError(w, http.StatusBadGateway, "key_refused", err.Error())
+		return
+	}
+	if target.ID != "" {
+		res.AccountUUID, res.Email = target.AccountUUID, target.Email
+	}
+	s.storeConsent(w, r, prov, oauth.Attempt{Account: target.ID}, res)
+}
+
 // storeConsent stores what a finished sign-in bought, however it was signed in
 // — a pasted code or an approved device code — and answers with the account.
 func (s *Admin) storeConsent(w http.ResponseWriter, r *http.Request, prov provider.Accounts, attempt oauth.Attempt, res oauth.Result) {

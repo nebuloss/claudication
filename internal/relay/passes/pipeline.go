@@ -218,6 +218,15 @@ func OpenAI(o Options) Pipeline {
 // one is leased.
 func Gemini(Options) Pipeline { return Pipeline{} }
 
+// DeepSeek is the pipeline for DeepSeek's Anthropic-compatible endpoint:
+// empty. Default's repairs answer Anthropic's own refusals — its content
+// check, its system rules, its tool names — none of which DeepSeek has been
+// measured to make, and a repair is added on a measurement. Its documented
+// refusals (internal/provider/deepseek) are of fields a client sends only
+// to Anthropic. Not even the surrogate repair: whether a lone \ud800 is
+// refused there is not measured either.
+func DeepSeek(Options) Pipeline { return Pipeline{} }
+
 // surrogates is FixLoneSurrogates as a pass, the same on every pipeline.
 func surrogates(log *slog.Logger) Pass {
 	return Pass{

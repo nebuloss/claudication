@@ -74,6 +74,15 @@ var familyPattern = map[string]*regexp.Regexp{
 	"google": regexp.MustCompile(`^gemini-\d+(?:\.\d+)*-([a-z]+(?:-lite)?)(?:-preview)?$`),
 }
 
+// hasFamilies reports whether a provider's models come in families at all.
+// DeepSeek's do not: deepseek-flash is itself the name DeepSeek moves to its
+// newest version, so each model is offered as itself, there is no mode to
+// switch, and the Models settings page has nothing to show for it.
+func hasFamilies(provider string) bool {
+	_, ok := familyPattern[provider]
+	return ok
+}
+
 // familyOf is the family a provider's model belongs to: the one an
 // account's list gave it ("family", read by the provider off what its
 // upstream says the model is), else the one its id says (FamilyOf).
@@ -542,6 +551,9 @@ func (s *Catalog) Report(ctx context.Context) ([]FamilyReport, error) {
 	var out []FamilyReport
 	for _, r := range s.relays {
 		p := r.Wire.ID()
+		if !hasFamilies(p) {
+			continue
+		}
 		rep := FamilyReport{Provider: p, Title: clients.ProviderTitle(p), ByFamily: s.ByFamily(p),
 			Families: []FamilyRow{}, Accounts: []AccountServe{}}
 		if sw := s.modes[p]; sw != nil {

@@ -43,32 +43,35 @@ var layers = map[string]int{
 	"internal/api/openai":       1,
 	"internal/api/gemini":       1,
 
-	"internal/pool":                 2,
-	"internal/provider/anthropic":   2,
-	"internal/provider/openai":      2,
-	"internal/provider/google":      2,
-	"internal/service/accounts":     2,
-	"internal/service/availability": 2,
-	"internal/service/usage":        2,
-	"internal/service/uptime":       2,
-	"internal/service/capture":      2,
-	"internal/service/clientconfig": 2,
+	"internal/provider/messages": 2,
 
-	"internal/relay": 3,
+	"internal/pool":                 3,
+	"internal/provider/anthropic":   3,
+	"internal/provider/openai":      3,
+	"internal/provider/google":      3,
+	"internal/provider/deepseek":    3,
+	"internal/service/accounts":     3,
+	"internal/service/availability": 3,
+	"internal/service/usage":        3,
+	"internal/service/uptime":       3,
+	"internal/service/capture":      3,
+	"internal/service/clientconfig": 3,
 
-	"internal/service/titles": 4,
-	"internal/service/models": 4,
+	"internal/relay": 4,
 
-	"internal/httpapi/httpx": 5,
+	"internal/service/titles": 5,
+	"internal/service/models": 5,
 
-	"internal/httpapi/gateway": 6,
-	"internal/httpapi/admin":   6,
-	"internal/httpapi/web":     6,
-	"internal/httpapi/agent":   6,
+	"internal/httpapi/httpx": 6,
 
-	"internal/httpapi": 7,
+	"internal/httpapi/gateway": 7,
+	"internal/httpapi/admin":   7,
+	"internal/httpapi/web":     7,
+	"internal/httpapi/agent":   7,
 
-	"cmd/claudication": 8,
+	"internal/httpapi": 8,
+
+	"cmd/claudication": 9,
 }
 
 // onlyImportedBy names packages that a lower layer is not enough to make
@@ -79,6 +82,9 @@ var onlyImportedBy = map[string][]string{
 	"internal/provider/anthropic": {"internal/httpapi"},
 	"internal/provider/openai":    {"internal/httpapi"},
 	"internal/provider/google":    {"internal/httpapi"},
+	"internal/provider/deepseek":  {"internal/httpapi"},
+	// The Messages reader: for the upstreams that answer in Messages.
+	"internal/provider/messages": {"internal/provider/anthropic", "internal/provider/deepseek"},
 	// The client dialects: registered by the root, served by the gateway.
 	"internal/api/anthropic": {"internal/httpapi", "internal/httpapi/gateway"},
 	"internal/api/openai":    {"internal/httpapi", "internal/httpapi/gateway"},

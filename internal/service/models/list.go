@@ -149,6 +149,9 @@ type Deps struct {
 func New(d Deps) *Catalog {
 	modes := map[string]*settings.Switch{}
 	for _, r := range d.Relays {
+		if !hasFamilies(r.Wire.ID()) {
+			continue
+		}
 		modes[r.Wire.ID()] = settings.NewSwitch(d.Settings, ModeSetting(r.Wire.ID()), true)
 	}
 	return &Catalog{

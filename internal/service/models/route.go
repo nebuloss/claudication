@@ -164,6 +164,7 @@ var prefixes = []struct {
 	{"anthropic", regexp.MustCompile(`^claude-`)},
 	{"openai", regexp.MustCompile(`^(gpt-|codex-|o[0-9])`)},
 	{"google", regexp.MustCompile(`^gemini-`)},
+	{"deepseek", regexp.MustCompile(`^deepseek-`)},
 }
 
 // ProviderOf is the provider whose accounts list model, or "" when none does.

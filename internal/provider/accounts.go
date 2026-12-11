@@ -14,8 +14,8 @@ import (
 // The pool, the usage poller, the recorder and the admin screens all reach a
 // provider through this, handed to them by the composition root, so none of
 // them names one. Signing an account in is the one part that differs in kind
-// rather than in detail, and is a second interface: see [PasteLogin] and
-// [DeviceLogin].
+// rather than in detail, and is a second interface: see [PasteLogin],
+// [DeviceLogin] and [KeyLogin].
 type Accounts interface {
 	// ID is the provider, as accounts are stored under it.
 	ID() string
@@ -59,6 +59,10 @@ type Limit struct {
 	// WindowSeconds is the window's length, when the provider reports one,
 	// so the screen can label a gauge from it rather than from a position.
 	WindowSeconds int64 `json:"window_seconds,omitempty"`
+	// Amount is a row that is money left rather than a share spent — a
+	// prepaid balance, "12.34 USD" — drawn as a figure, not a gauge, and
+	// Percent is not read.
+	Amount string `json:"amount,omitempty"`
 }
 
 // AddressIdentity is a provider whose account_uuid is not who an account
@@ -115,6 +119,18 @@ type DeviceLogin interface {
 	// PollDevice asks whether the code has been approved. pending is true
 	// while it has not, and is not an error.
 	PollDevice(ctx context.Context, c *http.Client, d oauth.Device) (res oauth.Result, pending bool, err error)
+}
+
+// KeyLogin is a provider whose accounts connect with an API key the
+// operator pastes: no consent page and no token to refresh. The key is the
+// credential, stored where a token is, and lives until it is revoked at the
+// provider, which a 401 then says (Refresh wraps oauth.ErrInvalidGrant, so
+// the account asks to be reconnected with a new key).
+type KeyLogin interface {
+	// Connect checks the key works and reads who it is: the Result carries
+	// it as the access token, an expiry nothing will reach, and an identity
+	// derived from the key, since a key names no person.
+	Connect(ctx context.Context, c *http.Client, key string) (oauth.Result, error)
 }
 
 // Registry is every provider the gateway serves, in the order the admin
