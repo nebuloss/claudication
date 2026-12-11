@@ -73,6 +73,10 @@ ssh "$BUILD_HOST" "cd '$BUILD_DIR' && tar -c dist/claudication scripts/install.s
 
 install="BINARY_FILE=/tmp/claudication-deploy/dist/claudication BINARY_SHA256=$sum QUIET=1 sh /tmp/claudication-deploy/scripts/install.sh"
 echo "== install"
+# The remote commands run in the target's login shell, whatever that is: on
+# 2026-12-11 the Proxmox host's root shell was zsh, where `status` is a
+# read-only variable and assigning it ended the deploy before the install.
+# So the exit code is kept in rc, which no shell reserves.
 if [ -n "$PCT" ]; then
   # shellcheck disable=SC2029
   ssh "$TARGET" "set -e
@@ -80,14 +84,14 @@ if [ -n "$PCT" ]; then
     pct push $PCT '$tmp/dist/claudication' /tmp/claudication-deploy/dist/claudication --perms 0755
     pct push $PCT '$tmp/scripts/install.sh' /tmp/claudication-deploy/scripts/install.sh
     rm -rf '$tmp'
-    status=0
-    pct exec $PCT -- sh -c '$install' || status=\$?
+    rc=0
+    pct exec $PCT -- sh -c '$install' || rc=\$?
     pct exec $PCT -- rm -rf /tmp/claudication-deploy
-    exit \$status"
+    exit \$rc"
 else
   # shellcheck disable=SC2029
   ssh "$TARGET" "rm -rf /tmp/claudication-deploy && mv '$tmp' /tmp/claudication-deploy
-    status=0; $install || status=\$?
-    rm -rf /tmp/claudication-deploy; exit \$status"
+    rc=0; $install || rc=\$?
+    rm -rf /tmp/claudication-deploy; exit \$rc"
 fi
 echo "== deployed $version"
