@@ -107,10 +107,10 @@ func balance(ctx context.Context, c *http.Client, key string) (balanceAnswer, er
 		return balanceAnswer{}, fmt.Errorf("read the DeepSeek balance: %w", err)
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		return balanceAnswer{}, fmt.Errorf("%w: %s", ErrKeyRefused, clip(strings.TrimSpace(string(raw)), 300))
+		return balanceAnswer{}, fmt.Errorf("%w: %s", ErrKeyRefused, said(raw))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return balanceAnswer{}, fmt.Errorf("the DeepSeek balance returned %d: %s", resp.StatusCode, clip(strings.TrimSpace(string(raw)), 300))
+		return balanceAnswer{}, fmt.Errorf("the DeepSeek balance returned %d: %s", resp.StatusCode, said(raw))
 	}
 	var b balanceAnswer
 	if err := json.Unmarshal(raw, &b); err != nil {
@@ -254,6 +254,22 @@ func (Accounts) ErrorCode(status int, body string) string {
 // Refusal implements provider.Accounts: DeepSeek's errors say what they
 // mean, as far as is known.
 func (Accounts) Refusal(string) string { return "" }
+
+// said is what an error body says, for a person: the message of
+// DeepSeek's OpenAI-shaped envelope — "Authentication Fails, Your api key:
+// ****0000 is invalid", the key already masked by DeepSeek — or the body
+// itself, clipped, when it is not one.
+func said(raw []byte) string {
+	var env struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &env) == nil && env.Error.Message != "" {
+		return clip(env.Error.Message, 300)
+	}
+	return clip(strings.TrimSpace(string(raw)), 300)
+}
 
 func clip(s string, max int) string {
 	if len(s) > max {

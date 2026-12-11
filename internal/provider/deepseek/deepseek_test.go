@@ -68,7 +68,8 @@ func TestARefusedKeyIsNotConnected(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, `{"error":{"message":"Authentication Fails","type":"authentication_error"}}`)
 	})
-	if _, err := (Accounts{}).Connect(t.Context(), c, "sk-wrong"); !errors.Is(err, ErrKeyRefused) {
+	_, err := Accounts{}.Connect(t.Context(), c, "sk-wrong")
+	if !errors.Is(err, ErrKeyRefused) || err.Error() != "DeepSeek refused that key: Authentication Fails" {
 		t.Errorf("err = %v", err)
 	}
 	if _, err := (Accounts{}).Connect(t.Context(), c, " "); !errors.Is(err, ErrKeyRefused) {

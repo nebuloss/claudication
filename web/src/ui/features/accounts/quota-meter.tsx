@@ -31,6 +31,19 @@ import { providerOf } from '../../providers'
  * line's name; the bubble names them all.
  */
 export function QuotaGauges({ quota, stacked = false }: { quota: Quota; stacked?: boolean }) {
+  const money = balances(quota)
+  if (money.length > 0) {
+    // Money left has no share to draw: the figure, red once it will not serve.
+    return (
+      <span className={stacked ? 'inline-flex flex-col gap-1' : 'inline-flex items-center gap-3'}>
+        {money.map((b) => (
+          <span key={b.amount} className={`text-xs tabular-nums ${b.critical ? 'font-medium text-error' : 'text-on-surface'}`}>
+            {b.amount}
+          </span>
+        ))}
+      </span>
+    )
+  }
   return (
     <HoverTip label="Subscription usage" tip={<UsageTip rows={usageRows(quota)} />}>
       {/* The row the list and the page header lay gauges in, or the column
@@ -55,6 +68,8 @@ type Headline = { seconds: number; window: QuotaWindow }
  * "-1%".
  */
 export function headline(quota: Quota): Headline[] {
+  // A balance has no window to head with (balances).
+  if (balances(quota).length > 0) return []
   const windowed = quota.five_hour_util >= 0 || quota.seven_day_util >= 0
   const limits = quota.limits ?? []
   if (!windowed && limits.length > 0) {
@@ -81,6 +96,20 @@ function Gauge({ label, window: w }: { label: string; window: QuotaWindow }) {
       alert={w.level === 'critical'}
     />
   )
+}
+
+/** A balance: money left, in one currency, and whether it will not serve. */
+type Balance = { amount: string; critical: boolean }
+
+/**
+ * An account's balances, when it is paid by the token rather than by a
+ * subscription (DeepSeek's): rows carrying an amount instead of a share,
+ * which no gauge can draw. Empty for every other account.
+ */
+export function balances(quota: Quota): Balance[] {
+  return (quota.limits ?? [])
+    .filter((l) => (l.amount ?? '') !== '')
+    .map((l) => ({ amount: l.amount ?? '', critical: l.severity === 'critical' || !quota.allowed }))
 }
 
 /** One row of an account's usage, as the page and the bubble both say it. */
@@ -213,6 +242,28 @@ export default function QuotaMeter({
       <Muted size="xs">
         {pending ? 'Reading the subscription usage…' : 'Subscription usage is not available yet.'}
       </Muted>
+    )
+  }
+
+  const money = balances(quota)
+  if (money.length > 0) {
+    return (
+      <Stack gap={3}>
+        {money.map((b) => (
+          <MeterRow
+            key={b.amount}
+            title={b.critical ? 'Will not serve until topped up' : 'Left to spend'}
+            figure={b.amount}
+            alert={b.critical}
+            active
+          >
+            {null}
+          </MeterRow>
+        ))}
+        <Muted size="xs">
+          Read {relative(quota.updated_at)}; the same figure as {from?.client ?? 'its own pages'}.
+        </Muted>
+      </Stack>
     )
   }
 

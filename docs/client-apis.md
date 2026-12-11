@@ -1,10 +1,11 @@
 # The client-facing APIs
 
-The gateway has three upstreams: Claude subscription accounts, which answer
+The gateway has four upstreams: Claude subscription accounts, which answer
 Anthropic Messages; ChatGPT subscription accounts, which answer the Codex
-backend's OpenAI Responses API; and Google accounts signed in through
+backend's OpenAI Responses API; Google accounts signed in through
 Antigravity, which answer Code Assist — the Gemini API's request inside an
-envelope naming the account's project. Everything a *client* may speak is an adapter onto them.
+envelope naming the account's project; and DeepSeek API keys, which answer
+Anthropic Messages at DeepSeek's own address. Everything a *client* may speak is an adapter onto them.
 
 Three surfaces exist today, and each client type speaks one of them, fixed by
 the type; a custom client's key works on all three.

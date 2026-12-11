@@ -8,7 +8,7 @@ one rule that matters more than any of it.
 | | |
 |---|---|
 | [install.md](install.md) | Installing, the first run, configuration, reverse proxies, exposing it safely, updating, backups, building from source. |
-| [accounts.md](accounts.md) | Connecting Claude, ChatGPT and Google accounts, what each serves, and how their usage is read. |
+| [accounts.md](accounts.md) | Connecting Claude, ChatGPT, Google and DeepSeek accounts, what each serves, and how their usage is read. |
 | [admin.md](admin.md) | The admin UI, clients' keys and limits, and the request history. |
 | [data-architecture.md](data-architecture.md) | How the admin UI stays current: topics, the event stream, cached reads, the browser's side, and the rules each follows. |
 | [data-flow.md](data-flow.md) | The audit that led to it: how the admin UI polled, what each read cost, and where data changes. A record of before. |

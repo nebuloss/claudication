@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react'
 import AccountSettings, { type AccountSettingsSection } from './settings'
 import { DetailHeader } from '../detail'
-import QuotaMeter, { QuotaGauges, ReadAgain, headline, useQuotaRead } from './quota-meter'
+import QuotaMeter, { QuotaGauges, ReadAgain, balances, headline, useQuotaRead } from './quota-meter'
 import RequestsPanel from '../requests'
 import { AccountUsage } from './usage'
 import { AccountSwitch } from './index'
 import { api, type Account } from '../../../api/client'
 import { useLoader } from '../../hooks'
 import { ACCOUNT_PAGES, PAGE_ICONS, navigate, pathOf, type AccountPageId } from '../../route'
-import { planLabel, providerLabel, providerOf } from '../../providers'
+import { keyed, planLabel, providerLabel, providerOf } from '../../providers'
 import {
   AppLink,
   Card,
@@ -201,7 +201,11 @@ function AccountOverview({
       <StatGrid>
         <Stat label="Requests" value={compact(account.requests)} hint={`over ${windowDays}d`} />
         <Stat label="Tokens" value={compact(account.tokens)} hint={`over ${windowDays}d`} />
-        {account.quota !== undefined ? (
+        {account.quota !== undefined && balances(account.quota).length > 0 ? (
+          balances(account.quota).map((b) => (
+            <Stat key={b.amount} label="Balance" value={b.amount} hint="left" tone={b.critical ? 'error' : undefined} />
+          ))
+        ) : account.quota !== undefined ? (
           headline(account.quota).map((h) => (
             <Stat
               key={h.seconds}
@@ -215,7 +219,7 @@ function AccountOverview({
         )}
       </StatGrid>
       <Card
-        title="Subscription"
+        title={keyed(account.provider) ? 'Balance' : 'Subscription'}
         info={
           <p>
             As {providerOf(account.provider)?.usage.source ?? account.provider} reports it, counting
@@ -230,7 +234,7 @@ function AccountOverview({
         <KeyValue
           items={[
             // The sign-in's own, whatever the account is called here.
-            ['Address', account.email],
+            [keyed(account.provider) ? 'Key' : 'Address', account.email],
             ['Provider', providerLabel(account.provider)],
             ...(account.plan !== undefined && account.plan !== ''
               ? ([['Plan', planLabel(account.plan)]] as [string, string][])
@@ -247,7 +251,7 @@ function AccountOverview({
                 </AppLink>
               ),
             ],
-            ['Token expires', relative(account.expires_at)],
+            ['Token expires', keyed(account.provider) ? 'never — an API key' : relative(account.expires_at)],
             ['Last used', dateTime(account.last_used_at)],
             ['Connected', dateTime(account.created_at)],
           ]}

@@ -9,13 +9,17 @@
  * consenting and pasting back the code Anthropic or Google shows, ChatGPT by
  * entering a device code on OpenAI's own page — neither needs anything to
  * come back from the browser, so both work the same for a gateway on
- * another machine.
+ * another machine — and DeepSeek by pasting an API key, since it has no
+ * subscription to sign in to: its accounts are paid by the token, and show
+ * a balance where the others show windows.
  */
 export type Provider = {
   id: string
   label: string
   detail: string
-  signIn: 'paste' | 'device'
+  signIn: 'paste' | 'device' | 'key'
+  /** For a key: where the operator makes one. */
+  keyURL?: string
   /** Who runs the sign-in, as a sentence names them: "Anthropic shows you a code". */
   vendor: string
   /** Where the browser is signed in, which decides the account that approves. */
@@ -56,7 +60,22 @@ export const PROVIDERS: [Provider, ...Provider[]] = [
       'Your browser then fails to load a localhost:51121 page. That is expected: copy the whole address from its address bar.',
     usage: { source: 'Google', client: 'the model picker in Antigravity' },
   },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    detail: 'A DeepSeek API key, paid by the token from its balance.',
+    signIn: 'key',
+    keyURL: 'https://platform.deepseek.com/api_keys',
+    vendor: 'DeepSeek',
+    site: 'platform.deepseek.com',
+    usage: { source: 'DeepSeek', client: 'the usage page at platform.deepseek.com' },
+  },
 ]
+
+/** Whether a provider's accounts are API keys: paid by the token, never expiring, showing a balance. */
+export function keyed(id: string): boolean {
+  return providerOf(id)?.signIn === 'key'
+}
 
 /** A provider by id, when it is one listed here. */
 export function providerOf(id: string): Provider | undefined {

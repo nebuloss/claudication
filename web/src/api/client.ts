@@ -180,6 +180,16 @@ const accounts = {
     return { account: res.account, renewed: res.renewed === true }
   },
 
+  /** Adds an account by its API key, or gives `accountId` a new one; the provider tries it first. */
+  connectKey: async (provider: string, key: string, accountId?: string): Promise<OAuthResult> => {
+    const res = await http.post<{ account: Account; renewed?: boolean }>('/admin/accounts/key', {
+      provider,
+      key,
+      ...(accountId !== undefined ? { account_id: accountId } : {}),
+    })
+    return { account: res.account, renewed: res.renewed === true }
+  },
+
   /** The models one account serves, each with whether it may serve it. */
   models: async (id: string, signal?: AbortSignal): Promise<ModelSwitches> => {
     const res = await http.get<{ models: AccountModel[] | null; scanning?: boolean }>(

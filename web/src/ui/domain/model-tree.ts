@@ -96,6 +96,10 @@ export function familyOf(m: TreeModel): { key: string; title: string } {
     const v = /^gpt-(\d+(?:\.\d+)*)/.exec(id)?.[1]
     return v !== undefined ? { key: `gpt-${v}`, title: `GPT-${v}` } : { key: OTHER, title: 'Other' }
   }
+  if (provider === 'deepseek') {
+    // No families: deepseek-flash is itself the name DeepSeek moves on.
+    return { key: 'deepseek', title: 'DeepSeek' }
+  }
   if (provider === 'google') {
     // The list's family when it gave one, else the word after the version,
     // as internal/service/models reads them: pro, flash, flash-lite, or a
@@ -144,7 +148,7 @@ function compareFamilies<T extends TreeModel>(a: ModelFamily<T>, b: ModelFamily<
   return compareVersions(version(a.title), version(b.title))
 }
 
-const PROVIDER_ORDER = ['anthropic', 'openai', 'google']
+const PROVIDER_ORDER = ['anthropic', 'openai', 'google', 'deepseek']
 
 /** The models as a tree, each level newest first; providers Claude, then ChatGPT, then Gemini, then any other. */
 export function modelTree<T extends TreeModel>(models: readonly T[]): ModelProvider<T>[] {

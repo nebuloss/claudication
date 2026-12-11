@@ -14,9 +14,9 @@ whose requests keep failing, an incident of the last day — filtered by how
 bad, grouped by what about, each a link to where it is dealt with. Nothing to
 dismiss: a notification goes once its problem does.
 
-**Accounts** — the Claude, ChatGPT and Google accounts the pool draws on, each
-provider's in its own priority order, each showing its 5-hour and 7-day
-subscription usage, which clients drew on it, and a switch to pause it.
+**Accounts** — the Claude, ChatGPT, Google and DeepSeek accounts the pool
+draws on, each provider's in its own priority order, each showing its
+subscription usage — a DeepSeek key its balance — which clients drew on it, and a switch to pause it.
 
 **Clients** — the tools that use the gateway: each one's key and setup, its
 model names, its usage with its limits beside it, its chats and its requests,

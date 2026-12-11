@@ -1,7 +1,8 @@
 # Accounts
 
-The subscriptions the gateway draws on: how each provider's accounts are
-connected, what they serve, and how their usage is read.
+The subscriptions the gateway draws on — and DeepSeek's keys — how each
+provider's accounts are connected, what they serve, and how their usage is
+read.
 
 ## Claude accounts
 
@@ -111,6 +112,34 @@ Code Assist is not a public API, and pooling several people's Google accounts
 — and presenting the gateway as Antigravity to do it — may breach Google's
 terms, as with the other two; that is the operator's decision to make
 knowingly.
+
+## DeepSeek accounts
+
+A DeepSeek account is an API key from
+[platform.deepseek.com](https://platform.deepseek.com/api_keys), paid by the
+token from its balance: there is no subscription to sign in to. **Add account
+→ DeepSeek** takes the key, tries it on DeepSeek's balance — which costs
+nothing — and stores it if DeepSeek accepts it; the account is named by the
+key's last characters, and the key is never shown again. It never expires
+and is never refreshed. Revoked at DeepSeek, it is refused, and the account
+asks for a new key, which **Reconnect** takes: the account keeps its place
+and its history.
+
+The account shows its balance, one figure per currency, instead of usage
+windows. Once DeepSeek says it is too low to serve, or answers a request
+with 402, the next DeepSeek account in the order takes over. DeepSeek limits
+how many requests run at once — 2,500 for deepseek-flash, 500 for
+deepseek-v4-pro — rather than how many are sent.
+
+DeepSeek speaks Anthropic Messages at `/anthropic/v1/messages`, so it is
+reached as Claude is: a Messages client's request goes as it was sent, with
+the key in place of the client's, and a Responses or Gemini API client's
+translated. Its models — deepseek-flash, with vision, and deepseek-v4-pro,
+both with a 1M context — are offered as themselves, since DeepSeek moves
+each name to its newest version itself; a client slot binds one like any
+other model. `count_tokens` is refused, as DeepSeek has none. What DeepSeek
+accepts and ignores is in `go doc ./internal/provider/deepseek`, read from
+its documentation and not yet measured.
 
 ### Subscription usage
 

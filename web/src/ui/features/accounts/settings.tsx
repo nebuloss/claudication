@@ -5,6 +5,7 @@ import AccountFamilies from './families'
 import { useAction } from '../../hooks'
 import { api, type Account, type ProbeResult } from '../../../api/client'
 import { dateTime, relative } from '../../format'
+import { keyed } from '../../providers'
 import { accountName } from '../../domain/account'
 import {
   Actions,
@@ -99,8 +100,10 @@ export default function AccountSettings({
       <Card>
         <KeyValue
           items={[
-            ['Token expires', `${dateTime(account.expires_at)} (${relative(account.expires_at)})`],
-            ['Refreshed', dateTime(account.last_refresh_at)],
+            keyed(account.provider)
+              ? ['Credential', 'An API key: it does not expire, and works until it is revoked at the provider']
+              : ['Token expires', `${dateTime(account.expires_at)} (${relative(account.expires_at)})`],
+            ...(keyed(account.provider) ? [] : [['Refreshed', dateTime(account.last_refresh_at)] as [string, string]]),
             ['Last used', dateTime(account.last_used_at)],
             ['Connected', dateTime(account.created_at)],
           ]}

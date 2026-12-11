@@ -12,8 +12,9 @@ APIs your tools already speak.** Point Claude Code, opencode or crush at its
 Anthropic Messages API, Codex CLI at its OpenAI Responses API, or the
 Antigravity CLI and gemini-cli at its Gemini API. The gateway signs in with your subscription accounts, pools
 several of them in the order you choose, and relays requests byte for byte —
-translating only where a client's API is not its upstream's. One static
-binary, with the admin UI inside it.
+translating only where a client's API is not its upstream's. DeepSeek is
+there too, from an API key, for when a subscription is not the point. One
+static binary, with the admin UI inside it.
 
 <p align="center">
   <img src="res/images/architecture.svg" alt="Claude Code, opencode and crush speak Anthropic Messages, Codex speaks OpenAI Responses and gemini-cli the Gemini API; claudication routes each request by its model name to Claude, ChatGPT or Gemini (a Google account, through Antigravity), leasing an account from its pool">
@@ -68,7 +69,7 @@ Pinning a version, the listen address, running more than one, and the rest:
 | | |
 |---|---|
 | [install.md](docs/install.md) | Installing, the first run, configuration, reverse proxies, exposing it safely, updating, backups, and building from source. |
-| [accounts.md](docs/accounts.md) | Connecting Claude, ChatGPT and Google accounts, what each serves, and how their usage is read. |
+| [accounts.md](docs/accounts.md) | Connecting Claude, ChatGPT, Google and DeepSeek accounts, what each serves, and how their usage is read. |
 | [clients.md](docs/clients.md) | Setting each tool up, and what each failure mode actually means. |
 | [models.md](docs/models.md) | Model names, families, and where the gateway learns what a model can do. |
 | [admin.md](docs/admin.md) | The admin UI, clients' keys and limits, and the request history. |

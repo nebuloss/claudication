@@ -22,6 +22,7 @@ const PROVIDER: Record<string, BrandName | 'chatgpt'> = {
   anthropic: 'claude',
   openai: 'chatgpt',
   google: 'gemini',
+  deepseek: 'deepseek',
 }
 
 /** A provider's company, by provider id: what heads its accounts, above rows wearing the product's. */
@@ -29,6 +30,7 @@ const COMPANY: Record<string, BrandName> = {
   anthropic: 'anthropic',
   openai: 'openai',
   google: 'google',
+  deepseek: 'deepseek',
 }
 
 /** ChatGPT's green, behind OpenAI's mark. */

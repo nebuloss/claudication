@@ -33,7 +33,8 @@ type Phase = 'idle' | 'starting' | 'waiting' | 'exchanging'
 
 /**
  * An account's sign-in, as its provider runs it: a consent page and a pasted
- * code for Claude and Gemini, a device code for ChatGPT (see providers.ts). With
+ * code for Claude and Gemini, a device code for ChatGPT, an API key for
+ * DeepSeek (see providers.ts). With
  * `account`, the same flow reconnects that account instead of adding one.
  */
 export function ConsentFlow({
@@ -48,6 +49,9 @@ export function ConsentFlow({
   onDone: (r: OAuthResult) => void
   onCancel: () => void
 }) {
+  if (providerOf(provider)?.signIn === 'key') {
+    return <KeyFlow account={account} provider={provider} onDone={onDone} onCancel={onCancel} />
+  }
   if (providerOf(provider)?.signIn === 'device') {
     return <DeviceFlow account={account} provider={provider} onDone={onDone} onCancel={onCancel} />
   }
@@ -264,6 +268,93 @@ function PasteFlow({
   )
 }
 
+/**
+ * DeepSeek's: an API key, pasted. There is nothing to sign in to — the
+ * account is the key, paid by the token from its balance — so the gateway
+ * tries the key on the balance and stores it if DeepSeek takes it. With
+ * `account`, the key replaces that account's, which keeps its place and its
+ * history: a key names nobody, so which account it belongs to is the
+ * operator's word.
+ */
+function KeyFlow({
+  account,
+  provider,
+  onDone,
+  onCancel,
+}: {
+  account?: Account
+  provider: string
+  onDone: (r: OAuthResult) => void
+  onCancel: () => void
+}) {
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const session = useSession()
+  const p = providerOf(provider)
+  const label = p?.label ?? provider
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (key.trim() === '') {
+      setError(`Paste a ${label} API key.`)
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api.accounts.connectKey(provider, key.trim(), account?.id)
+      setKey('')
+      onDone(result)
+    } catch (err) {
+      if (!session.report(err)) setError(messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <Stack>
+        <ErrorBanner error={error} />
+        <Muted size="xs">
+          {account !== undefined ? (
+            <>
+              A new key for <span className="font-medium text-on-surface">{account.email}</span>, which keeps its
+              place in the list and its history. The old key stops being used here; revoke it on {p?.site ?? label}{' '}
+              if it should stop working everywhere.
+            </>
+          ) : (
+            <>
+              An API key draws on its {label} account&rsquo;s balance, by the token. The gateway tries it before
+              storing it, never shows it again, and names the account by its last characters. Accounts serve in
+              the order listed, the next taking over when one&rsquo;s balance runs out.
+            </>
+          )}
+        </Muted>
+        <Field label="API key" type="password" value={key} onChange={setKey} autoFocus mono />
+        {p?.keyURL !== undefined && (
+          <Muted size="xs">
+            Make one on{' '}
+            <InlineLink href={p.keyURL} primary>
+              {p.site}
+            </InlineLink>
+            .
+          </Muted>
+        )}
+        <Actions>
+          <Button type="submit" icon="login" busy={busy}>
+            {busy ? 'Trying the key…' : account !== undefined ? 'Replace the key' : 'Add the key'}
+          </Button>
+          <Button variant="text" onClick={onCancel}>
+            Cancel
+          </Button>
+        </Actions>
+      </Stack>
+    </form>
+  )
+}
+
 /** How long a device sign-in waits between questions when the provider names no interval. */
 const DEFAULT_POLL_S = 5
 
@@ -475,7 +566,7 @@ export default function AddAccount({
     <Modal title="Add an account" onClose={onCancel} size="lg">
       {/* Which product to sign in to: each with its mark, its plan, and a
           radio's dot, so the choice reads as one before anything else. */}
-      <div role="radiogroup" aria-label="Provider" className="mb-6 grid gap-3 sm:grid-cols-3">
+      <div role="radiogroup" aria-label="Provider" className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {PROVIDERS.map((p) => {
           const on = p.id === provider
           return (

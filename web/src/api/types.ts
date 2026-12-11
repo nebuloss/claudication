@@ -11,6 +11,8 @@ export interface UsageLimitRow {
   is_active: boolean
   /** The window's length, when the provider reports one (ChatGPT does). */
   window_seconds?: number
+  /** Money left rather than a share spent — DeepSeek's balance, "7.50 USD" — and percent is not read. */
+  amount?: string
 }
 
 /**

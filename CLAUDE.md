@@ -5,15 +5,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Working on claudication
 
 A gateway that proxies Claude, ChatGPT and Google subscription accounts over
-OAuth, with an embedded admin UI. Go, no CGO; the UI is built into the binary
+OAuth, and DeepSeek API keys, with an embedded admin UI. Go, no CGO; the UI is built into the binary
 with `go:embed`.
 
 It serves three client-facing APIs — Anthropic Messages, OpenAI Responses,
 which is what Codex CLI speaks, and the Gemini API, which gemini-cli speaks —
-and has three upstreams: Anthropic, ChatGPT's Codex backend, and Google's
+and has four upstreams: Anthropic, ChatGPT's Codex backend, Google's
 Code Assist, reached as Antigravity — the one place the gateway claims
 another client's identity, because Google serves personal accounts to
-nothing else (`go doc ./internal/provider/google`). One Gateway switch in Settings turns client traffic
+nothing else (`go doc ./internal/provider/google`) — and DeepSeek's
+Anthropic-compatible endpoint, paid by the token from a pasted key and
+reached as Claude is (`go doc ./internal/provider/deepseek`). One Gateway switch in Settings turns client traffic
 on and off at runtime; each client and each account has its own switch too.
 
 A client is a top-level thing — a type (Claude Code, Codex, opencode, crush,
@@ -28,7 +30,7 @@ per account at request time, each account serving the newest version of it
 that it has, or the one version Settings › Models set the family to
 (family.go, pool.Versions, relay.Rebind); Settings › Models also chooses per
 provider whether clients are offered families or every version. Responses reaches ChatGPT as it
-came and Claude translated; Messages reaches Claude as it came and ChatGPT
+came and Claude translated; Messages reaches Claude and DeepSeek as it came and ChatGPT
 and Gemini translated (`go doc ./internal/api/anthropic`); the Gemini API
 reaches Gemini rewrapped and Claude translated (`go doc ./internal/api/gemini`).
 A pair with no translation of its own goes through Messages (`api.Chain`).
@@ -80,8 +82,10 @@ update commands and the MCP server's `update_config` carry it.
    per provider. `go doc ./internal/provider` is the line between the relay
    and the upstreams — `Wire` for the relay, `Accounts` for the pool, the
    poller and the admin API — and `internal/provider/anthropic`,
-   `internal/provider/openai` and `internal/provider/google` the only places
-   each one's URLs, headers, event names and error shapes appear. `go doc
+   `internal/provider/openai`, `internal/provider/google` and
+   `internal/provider/deepseek` the only places each one's URLs, headers,
+   event names and error shapes appear; `internal/provider/messages` is the
+   Messages stream reader the two Messages upstreams share. `go doc
    ./internal/provider/openai` and `./internal/provider/google` are the
    measurement records for the ChatGPT backend and for Code Assist.
 2. [`docs/`](docs/) — `refused-requests.md` first: every refusal with the
