@@ -515,6 +515,9 @@ func (s *Server) buildHandlers(titler *titles.Titler) {
 				"five_hour": share.FiveHour, "seven_day": share.SevenDay, "providers": share.Providers,
 			}, ok
 		},
+		Usage: func(ctx context.Context, keyID string, q agent.UsageQuery) (any, bool) {
+			return s.admin.UsageOf(ctx, keyID, q.Since, q.UsedAt, q.SpentAt)
+		},
 	})
 }
 

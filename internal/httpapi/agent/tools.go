@@ -41,9 +41,32 @@ func (a *Agent) tools() []mcp.Tool {
 				"this client's limits (requests per period, token budget per day) and what it has used of them, " +
 				"its requests open now, and its estimated share of each provider's subscription windows (the 5-hour " +
 				"and the 7-day) across the accounts the gateway pools. Use it to explain a rate limit or decide " +
-				"whether to switch to a lighter model. Changes nothing.",
+				"whether to switch to a lighter model. For how full the subscriptions are, when they reset and what " +
+				"this client spent since a moment, use usage. Changes nothing.",
 			InputSchema: json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
 			Call:        a.status,
+		},
+		{
+			Name: "usage", Title: "Subscription usage", ReadOnly: true,
+			Description: "How full the subscriptions behind the gateway are, per provider (Claude, ChatGPT): for the " +
+				"5-hour and the 7-day window, used_percent of the pooled accounts — everything using them, not " +
+				"only this client — how many accounts are full, and when room first comes back; and " +
+				"spent_percent, this client's estimated part of it. With since (an RFC 3339 time, such as when " +
+				"your task began), spent_since_percent is what this client spent since then. With used_at or " +
+				"spent_at (percentages), alerts says in a sentence each threshold crossed: used_at against " +
+				"used_percent, spent_at against what this client spent — since `since` when given, else in the " +
+				"window. Figures are polled every few minutes and the client's are estimated from its share of " +
+				"the gateway's traffic. Changes nothing.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "since": {"type": "string", "format": "date-time", "description": "Count this client's spending from this moment, e.g. when the current task began: 2026-12-14T09:30:00Z."},
+    "used_at": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 100}, "description": "Say when a subscription window is at least this full, in percent: [80, 95]."},
+    "spent_at": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 100}, "description": "Say when this client has spent at least this much of a window, in percent: [5]."}
+  },
+  "additionalProperties": false
+}`),
+			Call: a.usage,
 		},
 		{
 			Name: "list_models", Title: "Models this client may use", ReadOnly: true,
@@ -234,6 +257,37 @@ func (a *Agent) status(ctx context.Context, _ json.RawMessage) (any, error) {
 			"the gateway's clients."
 	}
 	return out, nil
+}
+
+func (a *Agent) usage(ctx context.Context, args json.RawMessage) (any, error) {
+	var in struct {
+		Since   string    `json:"since"`
+		UsedAt  []float64 `json:"used_at"`
+		SpentAt []float64 `json:"spent_at"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	q := UsageQuery{UsedAt: in.UsedAt, SpentAt: in.SpentAt}
+	if s := strings.TrimSpace(in.Since); s != "" {
+		t, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			return nil, &mcp.ParamsError{Message: "since is an RFC 3339 time, such as 2026-12-14T09:30:00Z"}
+		}
+		if t.After(time.Now()) {
+			return nil, &mcp.ParamsError{Message: "since is in the future"}
+		}
+		q.Since = t
+	}
+	c, err := a.self(ctx)
+	if err != nil {
+		return nil, err
+	}
+	u, ok := a.d.Usage(ctx, c.ID, q)
+	if !ok {
+		return nil, mcp.Refuse("this gateway keeps no request history, so it cannot say what this client spent")
+	}
+	return u, nil
 }
 
 // facts are a model's limits, read off the gateway's model list.

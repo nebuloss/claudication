@@ -16,7 +16,7 @@
 //
 // Two tiers:
 //
-//	read    status, list_models, client, chats, name_chat — always
+//	read    status, usage, list_models, client, chats, name_chat — always
 //	manage  bind_model, add_model, remove_model, update_config — only while
 //	        the client's "Agent may manage this client" switch is on
 //	        (agent_manage in schema.sql), off by default
@@ -110,11 +110,22 @@ type Deps struct {
 	// Share is a client's estimated share of the subscriptions, as its page
 	// shows it (admin.ShareOf); ok false when there is no history.
 	Share func(ctx context.Context, keyID string) (any, bool)
+	// Usage is the subscription pools as the usage tool tells this client of
+	// them — how full, when they reset, what it spent — per provider and
+	// never per account (admin.UsageOf); ok false when there is no history.
+	Usage func(ctx context.Context, keyID string, q UsageQuery) (any, bool)
 	// Conversation reads a chat id out of headers the way the client-facing
 	// dialects do (api.Protocol, ConversationID), for a custom client, which
 	// has no type to name its header: handed across by the composition root,
 	// the one place that knows the dialects.
 	Conversation func(h http.Header) string
+}
+
+// UsageQuery is what the usage tool was asked: a moment to count spending
+// from, zero for none, and the thresholds to say are crossed.
+type UsageQuery struct {
+	Since           time.Time
+	UsedAt, SpentAt []float64
 }
 
 // Agent serves the MCP server.
@@ -252,6 +263,8 @@ func (a *Agent) serve(w http.ResponseWriter, r *http.Request) {
 const instructions = `These tools are about the client you are running in, as the claudication gateway serves it: its model names and what each serves, the models it may switch them to, its limits and usage, and its chats.
 
 Read first: "client" shows this client's model names and what each serves now; "list_models" what any of them may be switched to; "status" the gateway, this client's limits and usage.
+
+"usage" says how full the subscriptions behind the gateway are, when they reset, and how much of them this client spent. To keep an eye on a task's cost, note the time it starts, then call usage with since set to it and the thresholds you care about: spent_at for what you spent (5 for 5%), used_at for how full the subscription is (80 for 80%); its alerts say which are crossed.
 
 Changing the client (bind_model, add_model, remove_model, update_config) needs the operator to have turned on "Agent may manage this client" on the client's page; until then those tools say so.
 

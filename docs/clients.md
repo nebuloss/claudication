@@ -317,6 +317,7 @@ count against the client's rate limit.
 | Tool | Tier | What it does |
 |---|---|---|
 | `status` | read | The gateway switch, this client's limits and what it used of them, its open requests, its share of each provider's 5-hour and 7-day windows |
+| `usage` | read | How full each provider's pooled subscription is in the 5-hour and 7-day windows, when each first resets, and this client's estimated part — in the window, and since a moment it names (`since`). With `used_at` or `spent_at` thresholds (`[80]`, `[5]`), `alerts` says in a sentence each one crossed. Per provider, never per account |
 | `list_models` | read | What its names may be bound to now — each model once, with its window, output cap, effort levels, and under `follow` the targets that serve it today — from the same rule as the page's menu |
 | `client` | read | Its type, API and mode, each name with its binding and what serves it now (or why nothing can), whether it takes names of its own |
 | `chats` | read | Its chats of the last week, most recent first: id, title, last activity |
@@ -324,6 +325,18 @@ count against the client's rate limit.
 | `bind_model` | manage | Binds one of its names to a model or target `list_models` offers; nothing else is accepted |
 | `add_model`, `remove_model` | manage | A name of its own for its picker, on a type that takes them; the type's own names stay |
 | `update_config` | manage | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
+
+`usage` is how an agent keeps an eye on what a task costs: it notes the time
+the task starts and calls `usage` with `since` set to it and the thresholds
+it cares about — `{"since": "2026-12-14T09:30:00Z", "spent_at": [5], "used_at":
+[80]}` — and is told "This client spent an estimated 5.2% of Claude's 7-day
+window since …, past 5%." or "Claude's 5-hour window is 81.0% used, past 80%;
+it resets in 1h12m." An MCP server cannot interrupt an agent, so the agent
+asks, between steps; to have it do so on its own, say so in the client's
+instructions (`CLAUDE.md`, `AGENTS.md`). The figures are the accounts' polled
+usage, every few minutes, and the client's part is the estimate its page
+shows: its share of the gateway's traffic on each account, so anything else
+using the same accounts counts as the gateway's clients.
 
 The whole server is switched in **Settings**: off, `/mcp` answers every
 client 404 (a JSON-RPC error saying where to turn it on), as a switched-off

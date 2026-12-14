@@ -72,6 +72,13 @@ type accountWindows struct {
 	weight5, weight7 map[string]float64
 	// has5 is whether the account reports a 5-hour window at all.
 	has5 bool
+	// What the agent's usage tool also says (usage.go): when each window's
+	// current period began and when it resets, when the figures were read,
+	// and whether the account is switched off and so serves nothing.
+	start5, start7 time.Time
+	reset5, reset7 time.Time
+	readAt         time.Time
+	disabled       bool
 }
 
 // ShareOf is one client's estimated share of the subscriptions now, as its
@@ -192,11 +199,13 @@ func (s *Admin) subscriptionWindows(ctx context.Context) ([]accountWindows, erro
 			continue
 		}
 		w := accountWindows{id: a.ID, email: a.Email, name: a.DisplayName(), provider: a.Provider,
-			util5: max(q.FiveHourUtil, 0), util7: max(q.SevenDayUtil, 0), has5: q.FiveHourUtil >= 0}
-		if w.weight5, err = s.store.KeyWeights(ctx, a.ID, windowStart(q.FiveHourReset, 5*time.Hour, now)); err != nil {
+			util5: max(q.FiveHourUtil, 0), util7: max(q.SevenDayUtil, 0), has5: q.FiveHourUtil >= 0,
+			start5: windowStart(q.FiveHourReset, 5*time.Hour, now), start7: windowStart(q.SevenDayReset, 7*24*time.Hour, now),
+			reset5: q.FiveHourReset, reset7: q.SevenDayReset, readAt: q.UpdatedAt, disabled: a.Disabled()}
+		if w.weight5, err = s.store.KeyWeights(ctx, a.ID, w.start5); err != nil {
 			return nil, err
 		}
-		if w.weight7, err = s.store.KeyWeights(ctx, a.ID, windowStart(q.SevenDayReset, 7*24*time.Hour, now)); err != nil {
+		if w.weight7, err = s.store.KeyWeights(ctx, a.ID, w.start7); err != nil {
 			return nil, err
 		}
 		out = append(out, w)

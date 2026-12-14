@@ -123,7 +123,7 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 				t.Errorf("bind_model does not point at the per-chat pickers: %v", tool["description"])
 			}
 		}
-		if strings.Join(names, ",") != "status,list_models,client,chats,name_chat,bind_model,add_model,remove_model,update_config" {
+		if strings.Join(names, ",") != "status,usage,list_models,client,chats,name_chat,bind_model,add_model,remove_model,update_config" {
 			t.Errorf("tools: %v", names)
 		}
 		sc, text, isErr := cl.tool("client", `{}`)
@@ -178,6 +178,37 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 	sc, text, isErr = cl.tool("status", `{}`)
 	if isErr || sc["gateway"].(map[string]any)["accepting"] != true || sc["limits"] == nil {
 		t.Errorf("status: %s", text)
+	}
+
+	// usage: per provider, never an account; since and thresholds checked.
+	accts, err := st.ListAccounts(t.Context())
+	if err != nil || len(accts) == 0 {
+		t.Fatalf("accounts: %v %v", accts, err)
+	}
+	for _, a := range accts {
+		if err := st.SetAccountQuota(t.Context(), a.ID, store.AccountQuota{UpdatedAt: time.Now(), FiveHourUtil: 81,
+			SevenDayUtil: 12, FiveHourReset: time.Now().Add(time.Hour), SevenDayReset: time.Now().Add(48 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sc, text, isErr = cl.tool("usage", `{"since":"2026-01-01T00:00:00Z","used_at":[80],"spent_at":[0]}`)
+	if isErr || sc["providers"] == nil || sc["since"] != "2026-01-01T00:00:00Z" || sc["alerts"] == nil {
+		t.Errorf("usage: %s", text)
+	}
+	if strings.Contains(text, "@example.com") || strings.Contains(text, "account_id") {
+		t.Errorf("usage names an account:\n%s", text)
+	}
+	if len(sc["providers"].([]any)) == 0 || !strings.Contains(text, "5-hour window is 81.0% used") {
+		t.Errorf("usage lists no provider, or no alert at 81%%:\n%s", text)
+	}
+	for _, p := range sc["providers"].([]any) {
+		w, _ := p.(map[string]any)["seven_day"].(map[string]any)
+		if w == nil || w["spent_since_percent"] == nil {
+			t.Errorf("a provider without its 7-day window or the since figure: %v", p)
+		}
+	}
+	if _, text, isErr = cl.tool("usage", `{"since":"yesterday"}`); !isErr || !strings.Contains(text, "RFC 3339") {
+		t.Errorf("a since that is no time: %v %s", isErr, text)
 	}
 }
 
