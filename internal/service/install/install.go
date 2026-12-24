@@ -7,15 +7,28 @@
 // under a random token for a few minutes. One address then serves them, the
 // query saying which shell:
 //
-//	curl -fsSL 'https://gateway/install?token=<t>&shell=sh' | sh
-//	irm 'https://gateway/install?token=<t>&shell=ps1' | iex
-//
 // A token serves one fetch and then is spent: the script carries the key, and
 // the fetch is what tells the client's page that the client is set up, and
 // from where. One left unused is gone after its few minutes, because a
 // command copied and never run should not be a key waiting in memory. Held in
 // memory rather than the database for the same reason: a restart forgets
 // them, which costs nothing but a new command.
+//
+// The token is short enough to type, because a command is often read off one
+// screen and typed on another laptop: eight characters of Crockford's base32,
+// shown as K7M4-QX9P, read in any case, with or without its dash, and with O
+// for 0 and I or L for 1 (Code). In a path rather than a query, so the
+// command needs no quotes, and one address for both shells, which tell
+// themselves apart by their User-Agent (internal/httpapi/gateway):
+//
+//	curl -sL https://gateway/i/K7M4-QX9P | sh
+//	irm https://gateway/i/K7M4-QX9P | iex
+//
+// Forty bits is enough for what guessing one would take: a code lives a
+// quarter of an hour and serves one fetch, and every fetch spends the
+// per-address budget for requests without a key (60 a minute by default).
+// Ten codes waiting, a thousand addresses guessing for the whole quarter
+// hour find one about once in a hundred thousand tries of that attack.
 //
 // The scripts back up every file they change, beside it, so running a newer
 // command over an older setup is an update and never a loss. A client's own
@@ -212,12 +225,72 @@ func Carrying(files []File, marks ...string) string {
 }
 
 // Command is the line that runs a link's script: curl into sh on Linux and
-// macOS, irm into iex on Windows, as the client's page shows it.
+// macOS, irm into iex on Windows, as the client's page shows it — short, to
+// be typed. No -f: a refusal comes back as a script that says why (Failure),
+// which tells more than curl's bare status. -L follows a plain-HTTP address
+// on to HTTPS. The address is quoted only when a shell would read it as more
+// than text, which an ordinary one never is.
 func Command(base, token string, windows bool) string {
-	if windows {
-		return "irm '" + base + "/install?token=" + token + "&shell=ps1' | iex"
+	u := base + "/i/" + token
+	if !plainURL.MatchString(u) {
+		u = "'" + strings.ReplaceAll(u, "'", "%27") + "'"
 	}
-	return "curl -fsSL '" + base + "/install?token=" + token + "&shell=sh' | sh"
+	if windows {
+		return "irm " + u + " | iex"
+	}
+	return "curl -sL " + u + " | sh"
+}
+
+// plainURL is an address no shell reads as anything but one word of text.
+var plainURL = regexp.MustCompile(`^[A-Za-z0-9._~:/%@+=,-]+$`)
+
+// codeAlphabet is Crockford's base32: no I, L, O or U, so nothing typed can
+// be read as two things.
+const codeAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+// newCode is a fresh token: forty random bits as eight symbols, K7M4-QX9P.
+func newCode() (string, error) {
+	var raw [5]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	v := uint64(raw[0])<<32 | uint64(raw[1])<<24 | uint64(raw[2])<<16 | uint64(raw[3])<<8 | uint64(raw[4])
+	var b [9]byte
+	for i := 8; i >= 0; i-- {
+		if i == 4 {
+			b[i] = '-'
+			continue
+		}
+		b[i] = codeAlphabet[v&31]
+		v >>= 5
+	}
+	return string(b[:]), nil
+}
+
+// Code reads a typed token into the form a link is kept under: any case,
+// with or without its dash or spaces, O read as 0 and I or L as 1. "" for
+// anything that is not eight symbols of the alphabet.
+func Code(typed string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(typed) {
+		switch r {
+		case '-', ' ':
+			continue
+		case 'O':
+			r = '0'
+		case 'I', 'L':
+			r = '1'
+		}
+		if !strings.ContainsRune(codeAlphabet, r) {
+			return ""
+		}
+		b.WriteRune(r)
+	}
+	c := b.String()
+	if len(c) != 8 {
+		return ""
+	}
+	return c[:4] + "-" + c[4:]
 }
 
 // Limits on what a bundle may hold: enough for every client there is
@@ -372,16 +445,25 @@ func (l *Links) Create(b Bundle) (string, time.Time, error) {
 	if b.ByAgent && !b.Update {
 		return "", time.Time{}, errors.New("an agent makes update links only")
 	}
-	raw := make([]byte, 24)
-	if _, err := rand.Read(raw); err != nil {
-		return "", time.Time{}, fmt.Errorf("make install token: %w", err)
-	}
-	token := hex.EncodeToString(raw)
 	expires := l.now().Add(l.ttl)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sweep()
+	// A code is short, so one already waiting is drawn again rather than
+	// trusted not to come up: two links under one code would serve the
+	// wrong client's key.
+	var token string
+	for {
+		code, err := newCode()
+		if err != nil {
+			return "", time.Time{}, fmt.Errorf("make install token: %w", err)
+		}
+		if !l.live(code) {
+			token = code
+			break
+		}
+	}
 	defer l.note()
 	k := &link{token: token, bundle: b, expires: expires}
 	if b.ByAgent {
@@ -399,6 +481,20 @@ func (l *Links) Create(b Bundle) (string, time.Time, error) {
 // each of a few machines, and a ceiling on what one client can hold in
 // memory by asking in a loop.
 const maxAgentLinks = 8
+
+// live reports whether a token is some link's, waiting or used: a used one's
+// token still answers "already used", so it is not handed out again either.
+func (l *Links) live(token string) bool {
+	if _, ok := l.byAgent[token]; ok {
+		return true
+	}
+	for _, k := range l.byClient {
+		if k.token == token {
+			return true
+		}
+	}
+	return false
+}
 
 func (l *Links) agentLinks(clientID string) int {
 	n := 0
@@ -448,7 +544,7 @@ func (l *Links) Take(token, ip, shell string) (Bundle, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sweep()
-	if token == "" {
+	if token = Code(token); token == "" {
 		return Bundle{}, ErrUnknown
 	}
 	found := l.byAgent[token]

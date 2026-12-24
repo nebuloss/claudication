@@ -9,7 +9,7 @@
 | `POST /v1/messages/count_tokens`              | key   | So counting does not spend inference.      |
 | `POST /v1/responses`                          | key   | The OpenAI Responses surface, for Codex.   |
 | `POST /mcp`                                   | key   | The MCP server: the client's agent's tools.|
-| `GET /install?token=`                         | link  | One install or update command's script.    |
+| `GET /i/{code}`                               | link  | One install or update command's script.    |
 | `GET /`                                       | —     | Admin UI. `?token=` spends a sign-in link. |
 | `GET,POST /admin/setup`                       | —     | Fresh install, and claiming it.            |
 | `POST /admin/session`                         | —     | Password for a session cookie.             |

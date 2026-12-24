@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"claudication/internal/httpapi/httpx"
 	"claudication/internal/service/install"
@@ -10,11 +11,18 @@ import (
 
 // handleInstall serves the script a client's install command runs:
 //
-//	/install?token=<t>&shell=sh|ps1
+//	/i/<code>[?shell=sh|ps1]
 //
-// The token is the only credential, and it is long, random, minutes old and
-// good for one fetch. Each request still spends the unauthenticated budget,
-// so guessing at tokens costs what guessing at keys does. The fetch that
+// The code is the only credential: random, minutes old and good for one
+// fetch, and short, to be typed (internal/service/install says why forty
+// bits is enough). Each request spends the unauthenticated budget, which is
+// what makes guessing at codes slow.
+//
+// Which script is the shell's own: PowerShell's Invoke-RestMethod says
+// "PowerShell/" in its User-Agent — Windows PowerShell 5.1 as
+// WindowsPowerShell/5.1, PowerShell 7 as PowerShell/7.x, as Microsoft
+// documents them; not measured here — and curl and wget say their names, so
+// one command line serves either shell. ?shell= still says it outright. The fetch that
 // takes a link marks its client set up, which is when the client's page
 // stops offering the key and the command.
 //
@@ -26,6 +34,9 @@ import (
 func (s *Gateway) handleInstall(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	shell := q.Get("shell")
+	if shell == "" && strings.Contains(r.Header.Get("User-Agent"), "PowerShell/") {
+		shell = "ps1"
+	}
 	ps := shell == "ps1"
 	fail := func(status int, msg string) {
 		w.WriteHeader(status)
@@ -47,7 +58,7 @@ func (s *Gateway) handleInstall(w http.ResponseWriter, r *http.Request) {
 	if shell == "" {
 		shell = "sh"
 	}
-	bundle, err := s.install.Take(q.Get("token"), ip, shell)
+	bundle, err := s.install.Take(r.PathValue("code"), ip, shell)
 	switch {
 	case errors.Is(err, install.ErrUsed):
 		fail(http.StatusGone, err.Error()+".")

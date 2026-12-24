@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -54,7 +55,7 @@ func TestInstallAddress(t *testing.T) {
 	}
 	get := func(query string) (int, string) {
 		t.Helper()
-		resp, err := http.Get(base + "/install?" + query)
+		resp, err := http.Get(installURL(base, query))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,16 +70,16 @@ func TestInstallAddress(t *testing.T) {
 	token := link()
 	if p := page(); p.Client.Install.State != "waiting" || p.Client.ConfiguredAt != "" ||
 		// The lines are the gateway's to write, for the page to show.
-		p.Client.Install.Commands["sh"] != "curl -fsSL 'https://gw.example/install?token="+token+"&shell=sh' | sh" ||
-		p.Client.Install.Commands["ps1"] != "irm 'https://gw.example/install?token="+token+"&shell=ps1' | iex" {
+		p.Client.Install.Commands["sh"] != "curl -sL https://gw.example/i/"+token+" | sh" ||
+		p.Client.Install.Commands["ps1"] != "irm https://gw.example/i/"+token+" | iex" {
 		t.Errorf("made: %+v", p)
 	}
 	for _, q := range []struct {
 		query  string
 		status int
 	}{
-		{"shell=sh", http.StatusUnauthorized},
 		{"token=nope&shell=sh", http.StatusUnauthorized},
+		{"token=ZZZZ-ZZZZ&shell=sh", http.StatusUnauthorized},
 		{"token=" + token + "&shell=bash", http.StatusBadRequest},
 	} {
 		status, script := get(q.query)
@@ -191,7 +192,7 @@ func TestUpdateAddress(t *testing.T) {
 	}
 	get := func(query string) (int, string) {
 		t.Helper()
-		resp, err := http.Get(base + "/install?" + query)
+		resp, err := http.Get(installURL(base, query))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,5 +299,63 @@ func TestFirstRequestConfiguresTheClient(t *testing.T) {
 	}
 	if status, _ := call(t, base, http.MethodGet, "/admin/keys/"+c.ID+"/secret", "", ck); status != http.StatusConflict {
 		t.Errorf("secret after first use: %d", status)
+	}
+}
+
+// installURL is the address a command fetches, from the token and shell of
+// a query written as the tests write them: token=…&shell=….
+func installURL(base, query string) string {
+	q, _ := url.ParseQuery(query)
+	u := base + "/i/" + q.Get("token")
+	if sh := q.Get("shell"); sh != "" {
+		u += "?shell=" + sh
+	}
+	return u
+}
+
+// A code is typed, so it is read as typed: any case, no dash, O for 0 and
+// L for 1; and one address serves both shells, PowerShell known by its
+// User-Agent. Each fetch is a fresh link, since each is single-use.
+func TestInstallCodeAsTyped(t *testing.T) {
+	srv, st, _ := newTestServer(t)
+	base, ck := adminAPI(t, srv)
+	c, _ := newClient(t, st, "typed", "crush", nil)
+	fetch := func(path, ua string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+		req.Header.Set("User-Agent", ua)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	// The first is the install; once it is fetched the client is set up,
+	// and the rest are update links, the same scripts without the key.
+	kind := "install"
+	link := func() string {
+		t.Helper()
+		status, body := call(t, base, http.MethodPost, "/admin/keys/"+c.ID+"/"+kind, `{"base":"https://gw.example"}`, ck)
+		kind = "update"
+		if status != http.StatusOK {
+			t.Fatalf("link: %d %s", status, body)
+		}
+		return decode[struct{ Token string }](t, body).Token
+	}
+	typo := strings.NewReplacer("0", "o", "1", "l", "-", "")
+	for _, tc := range []struct {
+		ua, want string
+	}{
+		{"curl/8.5.0", "#!/bin/sh"},
+		{"Mozilla/5.0 (Windows NT 10.0; Microsoft Windows 10.0.26100; en-US) PowerShell/7.4.6", "$ErrorActionPreference"},
+		{"Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.26100.2161", "$ErrorActionPreference"},
+	} {
+		token := link()
+		status, script := fetch("/i/"+strings.ToLower(typo.Replace(token)), tc.ua)
+		if status != http.StatusOK || !strings.Contains(script, tc.want) {
+			t.Errorf("%s: %d\n%.200s", tc.ua, status, script)
+		}
 	}
 }

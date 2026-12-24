@@ -191,3 +191,45 @@ func TestPowerShellScript(t *testing.T) {
 		t.Error("a shell function leaked into the PowerShell script")
 	}
 }
+
+// A code is eight symbols, dashed in the middle, read however it was typed.
+func TestCodeAsTyped(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		c, err := newCode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c) != 9 || c[4] != '-' || Code(c) != c {
+			t.Fatalf("code %q does not read back as itself", c)
+		}
+	}
+	for typed, want := range map[string]string{
+		"K7M4-QX9P":   "K7M4-QX9P",
+		"k7m4qx9p":    "K7M4-QX9P",
+		" k7m4 qx9p ": "K7M4-QX9P",
+		"O1IL-0000":   "0111-0000",
+		"K7M4-QX9":    "",
+		"K7M4-QX9PZ":  "",
+		"K7M4-QX9U":   "",
+		"K7M4/QX9P":   "",
+		"":            "",
+	} {
+		if got := Code(typed); got != want {
+			t.Errorf("Code(%q) = %q, want %q", typed, got, want)
+		}
+	}
+}
+
+// The command is short and unquoted for an ordinary address, and quoted for
+// one a shell would read as more than a word.
+func TestCommandIsShort(t *testing.T) {
+	if got := Command("https://gw.example:8443/prefix", "K7M4-QX9P", false); got != "curl -sL https://gw.example:8443/prefix/i/K7M4-QX9P | sh" {
+		t.Errorf("sh: %s", got)
+	}
+	if got := Command("https://gw.example", "K7M4-QX9P", true); got != "irm https://gw.example/i/K7M4-QX9P | iex" {
+		t.Errorf("ps1: %s", got)
+	}
+	if got := Command("https://gw.example/a b", "K7M4-QX9P", false); got != "curl -sL 'https://gw.example/a b/i/K7M4-QX9P' | sh" {
+		t.Errorf("an address with a space: %s", got)
+	}
+}

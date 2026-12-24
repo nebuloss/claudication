@@ -79,8 +79,14 @@ x-api-key: clc_…                what Claude Code and the Anthropic SDKs send
 
 A typed client's page makes a command that writes its files into place:
 
-    curl -fsSL '<public url>/install?token=…&shell=sh' | sh       # Linux and macOS
-    irm '<public url>/install?token=…&shell=ps1' | iex            # Windows
+    curl -sL <public url>/i/K7M4-QX9P | sh       # Linux and macOS
+    irm <public url>/i/K7M4-QX9P | iex           # Windows
+
+Short, to be typed on another machine: the code is eight characters, read in
+any case, with or without its dash, and `O` and `0`, `I`, `L` and `1` are the
+same. One address serves both shells — PowerShell says so in its User-Agent,
+and `?shell=sh` or `?shell=ps1` says it outright for anything else. A refused
+command prints why rather than failing silently.
 
 A command works **once**, for fifteen minutes. The page shows it waiting with
 its countdown, then when, from which address and on which platform it was run,

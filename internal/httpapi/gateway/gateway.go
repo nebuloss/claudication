@@ -142,7 +142,7 @@ func (s *Gateway) Routes(mux *http.ServeMux) {
 	// The one-line installer's script. On the relay, because the address a
 	// client is configured with is the one its machine can already reach, and
 	// outside any API's switch: it is not one. See install.go.
-	mux.HandleFunc("GET /install", s.handleInstall)
+	mux.HandleFunc("GET /i/{code}", s.handleInstall)
 
 	mux.Handle("GET /v1/models",
 		s.serving(messages, s.requireAPIKey(messages, s.handleModels(messages))))

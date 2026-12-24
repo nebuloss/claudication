@@ -400,15 +400,15 @@ func TestMCPManageTier(t *testing.T) {
 		}
 		cmd := sc["command"].(string)
 		key, _ := st.Key(ctx, c.ID)
-		if !strings.HasSuffix(cmd, want) || !strings.Contains(cmd, url+"/install?token=") ||
+		if !strings.HasSuffix(cmd, want) || !strings.Contains(cmd, url+"/i/") ||
 			strings.Contains(text, plain) || strings.Contains(text, store.KeyPrefix+key.Prefix) {
 			t.Errorf("update_config %s: %s", platform, text)
 		}
 		// The command fetches the update, which carries neither.
-		token := cmd[strings.Index(cmd, "token=")+6:]
-		token = token[:strings.IndexAny(token, "&")]
+		token := cmd[strings.Index(cmd, "/i/")+3:]
+		token = token[:strings.IndexAny(token, " ")]
 		shell := map[string]string{"unix": "sh", "windows": "ps1"}[platform]
-		resp, err := http.Get(url + "/install?token=" + token + "&shell=" + shell)
+		resp, err := http.Get(url + "/i/" + token + "?shell=" + shell)
 		if err != nil {
 			t.Fatal(err)
 		}
