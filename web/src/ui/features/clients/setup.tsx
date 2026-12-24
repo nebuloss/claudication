@@ -276,6 +276,8 @@ function InstallCommand({
   // The line itself is the gateway's (internal/service/install, Commands),
   // the one the MCP server hands an agent too.
   const command = state.commands?.[platform === 'windows' ? 'ps1' : 'sh'] ?? ''
+  // The same for every link, to be remembered: it asks for the code.
+  const prompt = state.commands?.[platform === 'windows' ? 'ps1_prompt' : 'sh_prompt'] ?? ''
   const left = Math.max(0, Math.round((new Date(state.expires_at).getTime() - now) / 1000))
 
   return (
@@ -293,6 +295,12 @@ function InstallCommand({
         <>
           <CopyField label={platform === 'windows' ? 'PowerShell' : 'Terminal'} value={command}
             conceal={state.token} />
+          {prompt !== '' && (
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <CopyField label="Typing it on another machine? Run" value={prompt} />
+              <CopyField label="and enter the code" value={state.token} conceal={state.token} />
+            </div>
+          )}
           <KeyValue items={[['Waiting', `to be run — ${countdown(left)} left, once`]]} />
         </>
       ) : (

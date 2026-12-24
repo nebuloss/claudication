@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"claudication/internal/httpapi/httpx"
@@ -88,3 +89,41 @@ func (s *Gateway) handleInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = w.Write([]byte(script))
 }
+
+// handlePrompt serves /i with no code: a script that asks for one and
+// fetches /i/<code> (install.Prompt), so the one line to remember is
+// curl -sL https://gateway/i | sh. It fetches from the public URL when one
+// is set, else from the address the command was typed with — the Host it
+// came to, over HTTPS when the connection or the proxy in front says so.
+// X-Forwarded-Proto is taken from anyone here: whoever forges it changes
+// only the script they are sent, and -L follows a proxy's redirect from
+// plain HTTP either way. It carries nothing secret, and spends the
+// unauthenticated budget as any request without a key does.
+func (s *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
+	ps := r.URL.Query().Get("shell") == "ps1" ||
+		(r.URL.Query().Get("shell") == "" && strings.Contains(r.Header.Get("User-Agent"), "PowerShell/"))
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if !s.anonLimiter.AllowPerMinute(httpx.ClientIP(r.Context()), s.cfg.Limits.AnonPerMinute) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(install.Failure(ps, "too many requests; try again in a minute.")))
+		return
+	}
+	base := strings.TrimRight(s.cfg.PublicURL, "/")
+	if base == "" {
+		if !plainHost.MatchString(r.Host) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(install.Failure(ps, "this address cannot be fetched from; use the command on the client page.")))
+			return
+		}
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
+			scheme = "https"
+		}
+		base = scheme + "://" + r.Host
+	}
+	_, _ = w.Write([]byte(install.Prompt(base, ps)))
+}
+
+// plainHost is a Host header that is only a name or an address and a port.
+var plainHost = regexp.MustCompile(`^[A-Za-z0-9.\-]+(:[0-9]+)?$|^\[[0-9A-Fa-f:.]+\](:[0-9]+)?$`)

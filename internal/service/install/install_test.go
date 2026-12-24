@@ -233,3 +233,30 @@ func TestCommandIsShort(t *testing.T) {
 		t.Errorf("an address with a space: %s", got)
 	}
 }
+
+// The line with no code is the same for every link, and its script is
+// valid sh that fetches from the address it was given, quoted.
+func TestPrompt(t *testing.T) {
+	if got := PromptCommand("https://gw.example", false); got != "curl -sL https://gw.example/i | sh" {
+		t.Errorf("sh prompt: %s", got)
+	}
+	if got := PromptCommand("https://gw.example", true); got != "irm https://gw.example/i | iex" {
+		t.Errorf("ps1 prompt: %s", got)
+	}
+	script := Prompt("https://gw.example:8443", false)
+	if !strings.Contains(script, `url='https://gw.example:8443/i/'"$code?shell=sh"`) || !strings.Contains(script, "</dev/tty") {
+		t.Errorf("sh:\n%s", script)
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	cmd := exec.Command(sh, "-n")
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("sh -n: %v\n%s", err, out)
+	}
+	if ps := Prompt("https://gw.example", true); !strings.Contains(ps, "Invoke-RestMethod ('https://gw.example/i/' + $code + '?shell=ps1')") {
+		t.Errorf("ps1:\n%s", ps)
+	}
+}

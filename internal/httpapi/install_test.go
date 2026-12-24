@@ -359,3 +359,32 @@ func TestInstallCodeAsTyped(t *testing.T) {
 		}
 	}
 }
+
+// /i with no code is a script that asks for one, fetching from the address
+// the command was typed with: HTTPS when the proxy says so.
+func TestInstallPrompt(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	base, _ := adminAPI(t, srv)
+	get := func(host, proto, ua string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, base+"/i", nil)
+		req.Host = host
+		req.Header.Set("X-Forwarded-Proto", proto)
+		req.Header.Set("User-Agent", ua)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if status, script := get("gw.lan:8317", "", "curl/8.5.0"); status != http.StatusOK ||
+		!strings.Contains(script, `'http://gw.lan:8317/i/'"$code?shell=sh"`) {
+		t.Errorf("sh: %d\n%s", status, script)
+	}
+	if status, script := get("gw.example", "https", "PowerShell/7.4.6"); status != http.StatusOK ||
+		!strings.Contains(script, "'https://gw.example/i/' + $code") {
+		t.Errorf("ps1 behind TLS: %d\n%s", status, script)
+	}
+}

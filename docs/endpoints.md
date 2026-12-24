@@ -10,6 +10,7 @@
 | `POST /v1/responses`                          | key   | The OpenAI Responses surface, for Codex.   |
 | `POST /mcp`                                   | key   | The MCP server: the client's agent's tools.|
 | `GET /i/{code}`                               | link  | One install or update command's script.    |
+| `GET /i`                                      | —     | A script that asks for the code, then runs `/i/{code}`. |
 | `GET /`                                       | —     | Admin UI. `?token=` spends a sign-in link. |
 | `GET,POST /admin/setup`                       | —     | Fresh install, and claiming it.            |
 | `POST /admin/session`                         | —     | Password for a session cookie.             |

@@ -143,6 +143,7 @@ func (s *Gateway) Routes(mux *http.ServeMux) {
 	// client is configured with is the one its machine can already reach, and
 	// outside any API's switch: it is not one. See install.go.
 	mux.HandleFunc("GET /i/{code}", s.handleInstall)
+	mux.HandleFunc("GET /i", s.handlePrompt)
 
 	mux.Handle("GET /v1/models",
 		s.serving(messages, s.requireAPIKey(messages, s.handleModels(messages))))

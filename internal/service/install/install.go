@@ -230,8 +230,10 @@ func Carrying(files []File, marks ...string) string {
 // which tells more than curl's bare status. -L follows a plain-HTTP address
 // on to HTTPS. The address is quoted only when a shell would read it as more
 // than text, which an ordinary one never is.
-func Command(base, token string, windows bool) string {
-	u := base + "/i/" + token
+func Command(base, token string, windows bool) string { return fetchLine(base+"/i/"+token, windows) }
+
+// fetchLine is the line that fetches u's script into the shell.
+func fetchLine(u string, windows bool) string {
 	if !plainURL.MatchString(u) {
 		u = "'" + strings.ReplaceAll(u, "'", "%27") + "'"
 	}
@@ -421,9 +423,56 @@ type State struct {
 	Commands map[string]string `json:"commands,omitempty"`
 }
 
-// Commands are the lines that run a link of base's, by shell.
+// Commands are the lines that run a link of base's, by shell: sh and ps1
+// with the code in them, and sh_prompt and ps1_prompt, the same line for
+// every link, which asks for the code (Prompt).
 func Commands(base, token string) map[string]string {
-	return map[string]string{"sh": Command(base, token, false), "ps1": Command(base, token, true)}
+	return map[string]string{
+		"sh": Command(base, token, false), "ps1": Command(base, token, true),
+		"sh_prompt": PromptCommand(base, false), "ps1_prompt": PromptCommand(base, true),
+	}
+}
+
+// PromptCommand is the line with no code in it, the same for every client
+// and every link, so it can be remembered: it asks for the code (Prompt).
+func PromptCommand(base string, windows bool) string { return fetchLine(base+"/i", windows) }
+
+// Prompt is the script /i serves with no code: it asks for one on the
+// terminal and runs the script /i/<code> answers, from base, which is the
+// address the command was typed with. The code is cut to letters and
+// digits before it goes into an address; the server reads the rest of it as
+// typed (Code). sh reads it from /dev/tty, since its standard input is the
+// script being piped in; a machine with no terminal is told to use the
+// command with the code in it. curl or wget, whichever there is, as the
+// command itself may have been either.
+func Prompt(base string, powershell bool) string {
+	if powershell {
+		return `$ErrorActionPreference = 'Stop'
+$code = (Read-Host 'claudication: the code on the client''s page (e.g. K7M4-QX9P)') -replace '[^A-Za-z0-9]', ''
+if (-not $code) { Write-Error 'claudication: no code was typed.'; return }
+Invoke-RestMethod (` + psQuote(base+"/i/") + ` + $code + '?shell=ps1') | Invoke-Expression
+`
+	}
+	return `#!/bin/sh
+# claudication: set up a client with the code on its page.
+if ! { : </dev/tty; } 2>/dev/null; then
+	echo 'claudication: no terminal to type a code on; use the command with the code in it, from the client page.' >&2
+	exit 1
+fi
+printf "claudication: the code on the client's page (e.g. K7M4-QX9P): " >/dev/tty
+read -r code </dev/tty
+code=$(printf '%s' "$code" | tr -cd 'A-Za-z0-9')
+if [ -z "$code" ]; then
+	echo 'claudication: no code was typed.' >&2
+	exit 1
+fi
+url=` + shQuote(base+"/i/") + `"$code?shell=sh"
+if command -v curl >/dev/null 2>&1; then
+	curl -sL "$url" | sh
+else
+	wget -qO- "$url" | sh
+fi
+`
 }
 
 // New returns an empty set of links that each live for ttl.

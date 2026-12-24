@@ -88,6 +88,15 @@ same. One address serves both shells — PowerShell says so in its User-Agent,
 and `?shell=sh` or `?shell=ps1` says it outright for anything else. A refused
 command prints why rather than failing silently.
 
+Or remember one line, the same for every client, and type only the code:
+
+    curl -sL <public url>/i | sh                 # asks: the code on the client's page
+    irm <public url>/i | iex
+
+`/i` with no code is a script that asks for it on the terminal and then runs
+`/i/<code>`, fetched from the public URL if one is set, else from the address
+the line was typed with. The page shows both lines and the code.
+
 A command works **once**, for fifteen minutes. The page shows it waiting with
 its countdown, then when, from which address and on which platform it was run,
 or that it expired; a new one is a click. Running it marks the client
