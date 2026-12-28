@@ -456,8 +456,16 @@ func ModeSetting(provider string) string { return "models." + provider + ".famil
 // both providers — and so a switch that cannot be read leaves them on.
 func (s *Catalog) Modes() map[string]*settings.Switch { return s.modes }
 
-// ByFamily reports whether a provider offers its models by family.
+// ByFamily reports whether a provider offers its models by family. A provider
+// with no families (DeepSeek) never does, whatever s.modes holds — it is given
+// no mode switch, and a nil switch otherwise reads as by-family — so gate on
+// hasFamilies first, or the two would disagree and Available would offer a
+// model that later matched a family regex under the family id while hiding its
+// real id.
 func (s *Catalog) ByFamily(provider string) bool {
+	if !hasFamilies(provider) {
+		return false
+	}
 	sw := s.modes[provider]
 	return sw == nil || sw.On()
 }
