@@ -27,11 +27,15 @@ import (
 // takes a link marks its client set up, which is when the client's page
 // stops offering the key and the command.
 //
-// What goes wrong is said twice: in the status, which is what `curl -f`
-// refuses on and `irm` throws on, and in the body, as a script that fails
-// with the reason — never a page, since what comes back is being piped into a
-// shell. 401 for a token that is missing, unknown or expired, 410 for one
-// already used; 400 for a shell the address cannot mean.
+// What goes wrong is said in the body, as a script that fails with the reason
+// — never a page, since what comes back is being piped into a shell — and, on
+// the sh path, in the status too: 401 for a token missing, unknown or expired,
+// 410 for one already used, 400 for a shell the address cannot mean, which is
+// what `curl -f` refuses on. The PowerShell path answers 200 whatever the
+// reason: `irm … | iex` throws on a non-2xx before iex runs, so a status there
+// would swallow the body's message instead of showing it (the install command
+// is the no-`-f` `curl -sL | sh` / `irm | iex`, which shows the body either
+// way).
 func (s *Gateway) handleInstall(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	shell := q.Get("shell")
@@ -40,6 +44,9 @@ func (s *Gateway) handleInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	ps := shell == "ps1"
 	fail := func(status int, msg string) {
+		if ps {
+			status = http.StatusOK
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(install.Failure(ps, msg)))
 	}
@@ -104,16 +111,23 @@ func (s *Gateway) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		(r.URL.Query().Get("shell") == "" && strings.Contains(r.Header.Get("User-Agent"), "PowerShell/"))
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	// As handleInstall: the body carries the reason, and the status too on sh;
+	// the PowerShell path answers 200 so irm does not throw the body away.
+	fail := func(status int, msg string) {
+		if ps {
+			status = http.StatusOK
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(install.Failure(ps, msg)))
+	}
 	if !s.anonLimiter.AllowPerMinute(httpx.ClientIP(r.Context()), s.cfg.Limits.AnonPerMinute) {
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(install.Failure(ps, "too many requests; try again in a minute.")))
+		fail(http.StatusTooManyRequests, "too many requests; try again in a minute.")
 		return
 	}
 	base := strings.TrimRight(s.cfg.PublicURL, "/")
 	if base == "" {
 		if !plainHost.MatchString(r.Host) {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(install.Failure(ps, "this address cannot be fetched from; use the command on the client page.")))
+			fail(http.StatusBadRequest, "this address cannot be fetched from; use the command on the client page.")
 			return
 		}
 		scheme := "http"
