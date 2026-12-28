@@ -468,24 +468,35 @@ mode and let it name the models the accounts serve.
 The Claude desktop app can draw its inference from the gateway instead of
 signing in to claude.ai, through its own **third-party-inference** provider.
 Make a **Claude desktop app** client and run its install command on the
-Windows machine (**Windows only** for now): it writes three values to the
-registry under `HKCU\SOFTWARE\Policies\Claude` — the provider (`gateway`), the
+Windows machine (**Windows only** for now): it writes three values as machine
+policy under `HKLM\SOFTWARE\Policies\Claude` — the provider (`gateway`), the
 base URL, and the key — and the app reads them the next time it starts and
 lists the gateway's Claude models in its own model picker.
 
+- The `…\Policies\…` subtree is writable only by an **administrator**, so the
+  install command elevates (a UAC prompt). Run it from an **elevated
+  PowerShell** and it writes straight through with no prompt — which is what an
+  unattended setup wants. It writes `HKLM` (machine policy), not `HKCU`, so the
+  values land in the hive the app reads whatever account elevates, and the app
+  ignores `HKCU` once `HKLM` is set.
+- The base URL must be **HTTPS** (the app refuses a non-loopback `http` URL)
+  and carries **no path**: the app appends `/v1/messages` to send and
+  `/v1/models` to discover. So it is a plain Anthropic Messages client in
+  [direct mode](client-apis.md) — served the real `claude-*` ids, the ones the
+  connected accounts serve less any switched off for it on the client's
+  **Models** page.
 - Enable it in the app first: **Help → Troubleshooting → Enable Developer
-  Mode**, then **Developer → Configure Third-Party Inference**. The registry
-  values are under the per-user hive (`HKCU`), so no administrator is needed; a
-  machine-wide policy under `HKLM` would override them and lock the in-app
-  window, so the app must have none set there.
-- The base URL carries no `/v1`: the app appends `/v1/messages` to send and
-  `/v1/models` to discover, so it is a plain Anthropic Messages client in
-  [direct mode](client-apis.md) — it is served the real `claude-*` ids, the
-  ones the connected accounts serve less any switched off for it on the
-  client's **Models** page.
+  Mode**, then **Developer → Configure Third-Party Inference**; fully quit and
+  reopen the app after the install, as it reads its configuration only at
+  launch.
 - There is **no update command**: the key lives in the registry value, which
   an update could not carry, and the app discovers its models itself. A moved
   gateway is set up again (regenerate the key).
+
+Without administrator rights, the alternative is the app's own **Import
+configuration…** in the third-party-inference window (writing
+`%LOCALAPPDATA%\Claude-3p\configLibrary\`); the gateway does not generate that
+file.
 
 ## Before you run Codex
 

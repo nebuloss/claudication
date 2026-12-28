@@ -220,15 +220,15 @@ var recipes = []recipe{
 		update: &updateRule{keep: []string{"ANTHROPIC_AUTH_TOKEN"}},
 	}}},
 	{id: "claude-desktop", installOnly: true, files: []fileSpec{{
-		label: `HKCU\SOFTWARE\Policies\Claude`, filename: "claude-desktop.json", lang: "json",
+		label: `HKLM\SOFTWARE\Policies\Claude`, filename: "claude-desktop.json", lang: "json",
 		committed: "claude-desktop.json", write: asCommitted,
 		// The three managed settings that point the Claude desktop app at the
-		// gateway, written to the Windows registry (internal/service/install,
-		// Registry). The whole of what it writes — the app has no other
-		// settings of ours and discovers its models itself — so there is no
-		// update: installOnly, and the registry value holds the key an update
-		// could not carry (clients.ClaudeDesktop).
-		target: install.File{Registry: &install.Registry{Key: `SOFTWARE\Policies\Claude`}},
+		// gateway, written to the Windows registry as machine policy
+		// (internal/service/install, Registry). The whole of what it writes —
+		// the app has no other settings of ours and discovers its models
+		// itself — so there is no update: installOnly, and the registry value
+		// holds the key an update could not carry (clients.ClaudeDesktop).
+		target: install.File{Registry: &install.Registry{Hive: "HKLM", Key: `SOFTWARE\Policies\Claude`}},
 	}}},
 	{id: "codex", files: []fileSpec{{
 		label: "~/.codex/config.toml", filename: "config.toml", lang: "toml",

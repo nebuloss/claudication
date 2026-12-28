@@ -61,6 +61,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 // The merge helpers, carried inside the scripts. JSON on Linux and macOS goes
@@ -116,7 +117,7 @@ type File struct {
 	// Registry, when set, writes the body's values under a key of the Windows
 	// registry instead of to a path, and is skipped elsewhere with a note
 	// that the client is Windows-only: the Claude desktop app reads its
-	// gateway settings from HKCU\SOFTWARE\Policies\Claude, which has no
+	// gateway settings from HKLM\SOFTWARE\Policies\Claude, which has no
 	// cross-platform file (internal/service/clientconfig). Path is empty for
 	// such a file; Body is a flat JSON object of string values, each written
 	// REG_SZ, and it carries no key on an update (there is none to carry —
@@ -124,12 +125,18 @@ type File struct {
 	Registry *Registry `json:"registry,omitempty"`
 }
 
-// Registry is the Windows registry key a File's values go under, below HKCU.
+// Registry is the Windows registry key a File's values go under.
 type Registry struct {
-	// Key is the subkey under HKEY_CURRENT_USER: backslash-separated plain
-	// names, e.g. SOFTWARE\Policies\Claude. HKCU needs no administrator and
-	// is read without a policy source making the app's own window read-only
-	// (docs/clients.md).
+	// Hive is "HKLM" or "HKCU". The Claude desktop app's managed settings live
+	// under <hive>\SOFTWARE\Policies\Claude; the Policies subtree is writable
+	// only by an administrator, so the PowerShell script elevates to write it.
+	// HKLM (machine policy) is the right hive: it is user-independent, so it
+	// still lands when elevation switches to another admin account — writing
+	// HKCU elevated would write the admin's hive, not the signed-in user's —
+	// and the app ignores HKCU once any value is set under HKLM.
+	Hive string `json:"hive"`
+	// Key is the subkey under the hive: backslash-separated plain names, e.g.
+	// SOFTWARE\Policies\Claude.
 	Key string `json:"key"`
 }
 
@@ -356,8 +363,11 @@ func (r *Registry) values(body string) (map[string]string, error) {
 // validate checks a registry file: it writes to the registry, not a path, so
 // it names no Path and no file placement, and its body is readable values.
 func (r *Registry) validate(f File) error {
+	if r.Hive != "HKLM" && r.Hive != "HKCU" {
+		return fmt.Errorf("registry hive %q is not HKLM or HKCU", r.Hive)
+	}
 	if !registryKey.MatchString(r.Key) {
-		return fmt.Errorf("%q is not a registry key of plain names under HKCU", r.Key)
+		return fmt.Errorf("%q is not a registry key of plain names", r.Key)
 	}
 	if f.Path != "" || f.WindowsPath != "" {
 		return fmt.Errorf("%s: a registry file names no path", r.Key)
@@ -1022,15 +1032,37 @@ function Merge-ClaudicationFile([string]$rel, [string]$format, [string]$b64, [st
 	for _, f := range b.Files {
 		if f.Registry != nil {
 			values, _ := f.Registry.values(f.Body) // validated when the bundle was made
-			keyPath := `HKCU:\` + f.Registry.Key
-			fmt.Fprintf(&s, "\n# %s: HKCU\\%s\n$k = %s\nNew-Item -Path $k -Force | Out-Null\n",
-				f.Client, f.Registry.Key, psQuote(keyPath))
+			full := f.Registry.Hive + `\` + f.Registry.Key
+			// The writes, as a script block. It is run here when the shell is
+			// already elevated, and re-run in an elevated child otherwise —
+			// carried inline, base64-encoded, never re-fetched, because the
+			// install link is single-use and the first fetch has spent it.
+			var block strings.Builder
+			fmt.Fprintf(&block, "$k = %s\nNew-Item -Path $k -Force | Out-Null\n",
+				psQuote(f.Registry.Hive+`:\`+f.Registry.Key))
 			for _, name := range sortedNames(values) {
-				fmt.Fprintf(&s, "Set-ItemProperty -Path $k -Name %s -Value %s -Type String\n",
+				fmt.Fprintf(&block, "Set-ItemProperty -Path $k -Name %s -Value %s -Type String\n",
 					psQuote(name), psQuote(values[name]))
 			}
-			fmt.Fprintf(&s, "Write-Host %s\n",
-				psQuote("claudication: "+f.Client+" configured in HKCU\\"+f.Registry.Key+". Restart it to pick it up."))
+			enc := base64.StdEncoding.EncodeToString(utf16le("$ErrorActionPreference='Stop'\n" + block.String()))
+			fmt.Fprintf(&s, `
+# %[1]s: %[2]s (machine policy — writing it needs administrator)
+$apply = {
+%[3]s}
+if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  & $apply
+} else {
+  Write-Host %[4]s
+  $p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile','-EncodedCommand','%[5]s'
+  if ($p.ExitCode -ne 0) { throw %[6]s }
+}
+Write-Host %[7]s
+`,
+				f.Client, full, block.String(),
+				psQuote("claudication: writing machine policy needs administrator — a prompt will appear (run in an elevated PowerShell to skip it)."),
+				enc,
+				psQuote("claudication: the elevated step did not finish; "+f.Client+" was not configured"),
+				psQuote("claudication: "+f.Client+" configured in "+full+". Restart it to pick it up."))
 			continue
 		}
 		if f.Env {
@@ -1124,6 +1156,17 @@ func psPreflight(b Bundle) string {
 // psQuote is a single-quoted PowerShell string: only ' needs doubling.
 func psQuote(v string) string {
 	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
+}
+
+// utf16le encodes s as little-endian UTF-16, the bytes PowerShell's
+// -EncodedCommand takes base64 of.
+func utf16le(s string) []byte {
+	u := utf16.Encode([]rune(s))
+	b := make([]byte, len(u)*2)
+	for i, r := range u {
+		b[2*i], b[2*i+1] = byte(r), byte(r>>8)
+	}
+	return b
 }
 
 // unquote drops one level of shell quoting from an export's value.

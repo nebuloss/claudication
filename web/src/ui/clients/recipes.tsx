@@ -27,22 +27,28 @@ export const RECIPES: ClientRecipe[] = [
     lead: (
       <>
         The Claude desktop app, pointed at the gateway through its own third-party-inference provider
-        rather than signed in to claude.ai. The command writes three values to the Windows registry
-        under <code>HKCU\SOFTWARE\Policies\Claude</code>; the app reads them the next time it starts and
-        lists the gateway&rsquo;s Claude models in its model picker. It is set up on Windows only.
+        rather than signed in to claude.ai. The command writes three values as machine policy in the
+        Windows registry under <code>HKLM\SOFTWARE\Policies\Claude</code>; the app reads them the next
+        time it starts and lists the gateway&rsquo;s Claude models in its model picker. It is set up on
+        Windows only.
       </>
     ),
     notes: [
       <>
-        The base URL carries no <code>/v1</code>: the app appends <code>/v1/messages</code> and{' '}
-        <code>/v1/models</code> itself. The key goes in <code>inferenceGatewayApiKey</code>, so there is
-        no update command — a change to the gateway&rsquo;s address is made by setting the client up
-        again, and the models it offers it discovers on its own.
+        The <code>…\Policies\…</code> key needs administrator, so the command elevates (a UAC prompt);
+        run it from an elevated PowerShell to write straight through with no prompt. It writes{' '}
+        <code>HKLM</code> (machine policy), not <code>HKCU</code>, so it lands whatever account elevates.
+      </>,
+      <>
+        The base URL must be <strong>HTTPS</strong> and carries no <code>/v1</code>: the app appends{' '}
+        <code>/v1/messages</code> and <code>/v1/models</code> itself. The key goes in{' '}
+        <code>inferenceGatewayApiKey</code>, so there is no update command — a change is made by setting
+        the client up again, and the models it offers it discovers on its own.
       </>,
       <>
         Enable it in the app first: Help › Troubleshooting › Enable Developer Mode, then Developer ›
-        Configure Third-Party Inference. A machine-wide policy under{' '}
-        <code>HKLM</code> would override this per-user one, so the app must have none set there.
+        Configure Third-Party Inference, and fully quit and reopen the app after the install — it reads
+        its configuration only at launch.
       </>,
     ],
   }),

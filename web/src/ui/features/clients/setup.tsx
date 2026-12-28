@@ -181,9 +181,10 @@ function TypedSetup({
       />
       {recipe.installOnly ? (
         <Note>
-          The command writes the settings below to the Windows registry under{' '}
-          <code>HKCU\SOFTWARE\Policies\Claude</code>; {c.name} reads them the next time it starts. There is no
-          update command — the key lives in the registry value and {c.name} discovers the gateway&rsquo;s
+          The command writes the settings below as machine policy in the Windows registry under{' '}
+          <code>HKLM\SOFTWARE\Policies\Claude</code>, which needs administrator — it elevates (a UAC prompt), or
+          run it from an elevated PowerShell to skip that. {c.name} reads them the next time it starts. There is
+          no update command — the key lives in the registry value and {c.name} discovers the gateway&rsquo;s
           models itself, so a change is made by setting the client up again.
         </Note>
       ) : (

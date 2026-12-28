@@ -760,15 +760,17 @@ var AntigravityCLI = Type{
 // ClaudeDesktop is the Claude desktop app pointed at the gateway through its
 // own third-party-inference provider rather than signed in to claude.ai.
 //
-// Read from the app's managed-settings documentation and measured against
-// 1.2581.0 on Windows (2026-12-27). The app has an inference provider named
-// "gateway", configured by three managed settings and nothing else:
+// Read from the app's managed-settings documentation
+// (claude.com/docs/third-party/claude-desktop, read 2026-12-28). The app has
+// an inference provider named "gateway", configured by three managed settings
+// and nothing else:
 //
 //	inferenceProvider        "gateway"
-//	inferenceGatewayBaseUrl  the gateway's root, with no /v1 — the app appends
-//	                         /v1/messages to POST and /v1/models to discover
-//	inferenceGatewayApiKey   the client's clc_ key, sent as the default auth
-//	                         scheme bearer (Authorization: Bearer <key>)
+//	inferenceGatewayBaseUrl   the gateway's root, HTTPS, with no path — the app
+//	                          appends /v1/messages to POST and /v1/models to
+//	                          discover, and refuses a non-loopback http URL
+//	inferenceGatewayApiKey    the client's clc_ key, sent as the default auth
+//	                          scheme bearer (Authorization: Bearer <key>)
 //
 // So the app is a plain Anthropic Messages client: streaming, tool use, the
 // wire the gateway already serves natively, no translation. It lists the
@@ -776,13 +778,15 @@ var AntigravityCLI = Type{
 // Claude — which is why this is a direct-mode client (it is served the real
 // claude-* ids, internal/service/models, Offered), not a slot-naming one.
 //
-// Managed settings live in the Windows registry under
-// HKCU\SOFTWARE\Policies\Claude as REG_SZ values (the user hive, so no
-// administrator and no HKLM policy, which would make the app ignore HKCU and
-// lock its in-app window); the install command writes them there
-// (internal/service/clientconfig, configs/clients/claude-desktop.json). The
-// feature exists on macOS and Linux too, with a plist and a root-owned file,
-// but the install is Windows-only for now (the sh script says so).
+// The settings are machine policy: the Windows registry under
+// HKLM\SOFTWARE\Policies\Claude, REG_SZ values directly under the key. The
+// Policies subtree is writable only by an administrator, so the install
+// command elevates to write it (internal/service/install, Registry); run from
+// an elevated shell it writes straight through. HKLM, not HKCU, so an elevated
+// write lands in the one hive the app reads whatever account elevates, and the
+// app ignores HKCU once HKLM is set. The install is Windows-only for now (the
+// sh script says so); the feature exists on macOS and Linux too, with a plist
+// and a root-owned file.
 //
 // There is no update command: the key lives in the registry value, which an
 // update would not carry, and the app discovers its models itself, so an

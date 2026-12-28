@@ -537,8 +537,8 @@ func TestClaudeDesktop(t *testing.T) {
 		t.Fatalf("want one file, got %d", len(files))
 	}
 	f := files[0]
-	if f.Registry == nil || f.Registry.Key != `SOFTWARE\Policies\Claude` {
-		t.Fatalf("not a registry file under HKCU: %+v", f.Registry)
+	if f.Registry == nil || f.Registry.Hive != "HKLM" || f.Registry.Key != `SOFTWARE\Policies\Claude` {
+		t.Fatalf("not a machine-policy registry file: %+v", f.Registry)
 	}
 	if err := (install.Bundle{ClientID: "c", Key: "x", Files: files, Base: base}).Validate(); err != nil {
 		t.Fatalf("install bundle refused: %v", err)

@@ -192,12 +192,13 @@ func TestPowerShellScript(t *testing.T) {
 	}
 }
 
-// A registry file writes REG_SZ values under HKCU on Windows, in a settled
-// order, and does nothing but say so elsewhere.
+// A registry file writes REG_SZ values under the machine-policy key on
+// Windows, in a settled order, elevating when it is not already; and it does
+// nothing but say the client is Windows-only elsewhere.
 func TestRegistryFile(t *testing.T) {
 	b := Bundle{Key: "desktop", Files: []File{{
 		Client:   "Claude desktop app",
-		Registry: &Registry{Key: `SOFTWARE\Policies\Claude`},
+		Registry: &Registry{Hive: "HKLM", Key: `SOFTWARE\Policies\Claude`},
 		Body:     `{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"https://gw","inferenceGatewayApiKey":"clc_x"}`,
 	}}}
 	if err := b.Validate(); err != nil {
@@ -205,11 +206,15 @@ func TestRegistryFile(t *testing.T) {
 	}
 	ps := PowerShell(b)
 	for _, want := range []string{
-		`$k = 'HKCU:\SOFTWARE\Policies\Claude'`,
+		`$k = 'HKLM:\SOFTWARE\Policies\Claude'`,
 		"New-Item -Path $k -Force | Out-Null",
 		`Set-ItemProperty -Path $k -Name 'inferenceGatewayApiKey' -Value 'clc_x' -Type String`,
 		`Set-ItemProperty -Path $k -Name 'inferenceGatewayBaseUrl' -Value 'https://gw' -Type String`,
 		`Set-ItemProperty -Path $k -Name 'inferenceProvider' -Value 'gateway' -Type String`,
+		// Writes the Policies subtree, so it runs elevated: straight through
+		// when it already is, in an elevated child otherwise.
+		"IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+		"Start-Process powershell -Verb RunAs",
 	} {
 		if !strings.Contains(ps, want) {
 			t.Errorf("missing %s in:\n%s", want, ps)
@@ -232,25 +237,29 @@ func TestRegistryFile(t *testing.T) {
 	}
 }
 
-// A registry file names no path and holds a readable flat object; anything
-// else is refused before a link is made.
+// A registry file names a hive and a key, no path, and holds a readable flat
+// object; anything else is refused before a link is made.
 func TestRegistryFileValidated(t *testing.T) {
 	ok := `{"a":"b"}`
+	k := `SOFTWARE\Claude`
 	for name, f := range map[string]File{
-		"bad key":        {Registry: &Registry{Key: "../etc"}, Body: ok},
-		"a path too":     {Registry: &Registry{Key: `SOFTWARE\Claude`}, Path: ".x", Body: ok},
-		"a windows path": {Registry: &Registry{Key: `SOFTWARE\Claude`}, WindowsPath: "x", Body: ok},
-		"merged":         {Registry: &Registry{Key: `SOFTWARE\Claude`}, Merge: &Merge{Format: "json"}, Body: ok},
-		"not an object":  {Registry: &Registry{Key: `SOFTWARE\Claude`}, Body: `["a"]`},
-		"not strings":    {Registry: &Registry{Key: `SOFTWARE\Claude`}, Body: `{"a":1}`},
-		"empty":          {Registry: &Registry{Key: `SOFTWARE\Claude`}, Body: `{}`},
-		"odd name":       {Registry: &Registry{Key: `SOFTWARE\Claude`}, Body: `{"a b":"c"}`},
+		"no hive":        {Registry: &Registry{Key: k}, Body: ok},
+		"bad hive":       {Registry: &Registry{Hive: "HKX", Key: k}, Body: ok},
+		"bad key":        {Registry: &Registry{Hive: "HKLM", Key: "../etc"}, Body: ok},
+		"a path too":     {Registry: &Registry{Hive: "HKLM", Key: k}, Path: ".x", Body: ok},
+		"a windows path": {Registry: &Registry{Hive: "HKLM", Key: k}, WindowsPath: "x", Body: ok},
+		"merged":         {Registry: &Registry{Hive: "HKLM", Key: k}, Merge: &Merge{Format: "json"}, Body: ok},
+		"not an object":  {Registry: &Registry{Hive: "HKLM", Key: k}, Body: `["a"]`},
+		"not strings":    {Registry: &Registry{Hive: "HKLM", Key: k}, Body: `{"a":1}`},
+		"empty":          {Registry: &Registry{Hive: "HKLM", Key: k}, Body: `{}`},
+		"odd name":       {Registry: &Registry{Hive: "HKLM", Key: k}, Body: `{"a b":"c"}`},
 	} {
 		if err := (Bundle{Files: []File{f}}).Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if err := (Bundle{Files: []File{{Registry: &Registry{Key: `SOFTWARE\Policies\Claude`}, Body: ok}}}).Validate(); err != nil {
+	good := File{Registry: &Registry{Hive: "HKCU", Key: `SOFTWARE\Policies\Claude`}, Body: ok}
+	if err := (Bundle{Files: []File{good}}).Validate(); err != nil {
 		t.Errorf("a good registry file was refused: %v", err)
 	}
 }
