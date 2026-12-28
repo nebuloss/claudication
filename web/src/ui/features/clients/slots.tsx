@@ -50,7 +50,7 @@ export function SlotsCard({
       <Card title="Models">
         <Note>
           In direct mode this client names real models: the ones the accounts serve, less those unchecked
-          under Allowed models below. Its model names are kept for when it is switched back.
+          under Allowed models below.{c.type.custom && ' Its model names are kept for when it is switched back.'}
         </Note>
       </Card>
     )
