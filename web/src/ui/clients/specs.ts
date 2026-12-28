@@ -41,6 +41,11 @@ export class ClientType {
     return this.spec.custom
   }
 
+  /** A typed client always in direct mode: real model ids, no slots of its own. */
+  get direct(): boolean {
+    return this.spec.direct ?? false
+  }
+
   /** Takes model names of the operator's own beside its own slots: a custom client, and every typed one for its picker. */
   get extraSlots(): boolean {
     return (this.spec.extra_slots ?? '') !== ''
@@ -266,8 +271,9 @@ export class Client {
     return this.wire.slots
   }
 
-  /** Names its own slots: every typed client, a custom one in binding mode. */
+  /** Names its own slots: every typed client but a direct one, and a custom one in binding mode. */
   get namesSlots(): boolean {
+    if (this.type.direct) return false
     return !this.type.custom || this.wire.mode === 'binding'
   }
 

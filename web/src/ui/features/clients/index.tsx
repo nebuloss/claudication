@@ -198,7 +198,9 @@ function NewClient({ types, onClose }: { types: ClientTypes; onClose: () => void
               label: t.label,
               hint: t.custom
                 ? 'a tool with no recipe: its key and the two addresses'
-                : `${types.apiTitle(t)} · ${t.slots.map((s) => s.label).join(', ')}`,
+                : t.direct
+                  ? `${types.apiTitle(t)} · discovers the gateway’s models`
+                  : `${types.apiTitle(t)} · ${t.slots.map((s) => s.label).join(', ')}`,
             }))}
           />
           <Field label="Name" value={name} onChange={setName} autoFocus />

@@ -456,3 +456,20 @@ func TestKeyActivity(t *testing.T) {
 		t.Errorf("the change as the log reads it: %+v %v", rows, err)
 	}
 }
+
+// The Claude desktop app is a direct-mode typed client from creation: it
+// names real models, not slots, has none of its own, and its mode is fixed.
+func TestClaudeDesktopIsDirect(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	c := makeClient(t, st, "desk", "claude-desktop")
+	if c.Mode != clients.Direct || len(c.Slots) != 0 {
+		t.Fatalf("claude-desktop client = %+v", c)
+	}
+	if k, _ := st.Key(ctx, c.ID); k.NamesSlots() {
+		t.Errorf("a direct client names slots: %+v", k)
+	}
+	if err := st.SetClientMode(ctx, c.ID, clients.Binding); !errors.Is(err, ErrInvalidClient) {
+		t.Errorf("binding mode on claude-desktop was allowed: %v", err)
+	}
+}

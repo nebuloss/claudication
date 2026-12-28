@@ -527,3 +527,41 @@ func TestOrderedJSONRoundTrips(t *testing.T) {
 		t.Error("efforts")
 	}
 }
+
+// The Claude desktop app's one file writes the registry, carries the key,
+// gives the base URL with no /v1 (the app appends it), and has no update.
+func TestClaudeDesktop(t *testing.T) {
+	const base, key = "https://gw.example", "clc_0123456789abcdefSECRET"
+	files := Install("claude-desktop", "Claude desktop app", Setup{}, base, key)
+	if len(files) != 1 {
+		t.Fatalf("want one file, got %d", len(files))
+	}
+	f := files[0]
+	if f.Registry == nil || f.Registry.Key != `SOFTWARE\Policies\Claude` {
+		t.Fatalf("not a registry file under HKCU: %+v", f.Registry)
+	}
+	if err := (install.Bundle{ClientID: "c", Key: "x", Files: files, Base: base}).Validate(); err != nil {
+		t.Fatalf("install bundle refused: %v", err)
+	}
+	if strings.Contains(f.Body, ExampleBase) {
+		t.Error("the example address was left in")
+	}
+	if !strings.Contains(f.Body, key) {
+		t.Error("the key is not in the registry body")
+	}
+	m := obj(t, f.Body)
+	if u := get(m, "inferenceGatewayBaseUrl"); u != base {
+		t.Errorf("base URL = %v, want %q with no /v1", u, base)
+	}
+	if p := get(m, "inferenceProvider"); p != "gateway" {
+		t.Errorf("inferenceProvider = %v, want gateway", p)
+	}
+	// Install-only: no update command (the key is in the registry value and
+	// the app discovers its models itself).
+	if Updatable("claude-desktop") {
+		t.Error("claude-desktop should have no update command")
+	}
+	if Update("claude-desktop", "x", Setup{}, base) != nil {
+		t.Error("claude-desktop produced update files")
+	}
+}

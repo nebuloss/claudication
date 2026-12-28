@@ -1,0 +1,5 @@
+{
+  "inferenceProvider": "gateway",
+  "inferenceGatewayBaseUrl": "https://claudication.example.com",
+  "inferenceGatewayApiKey": "clc_..."
+}

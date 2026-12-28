@@ -21,6 +21,32 @@ export const RECIPES: ClientRecipe[] = [
     ),
   }),
   new ClientRecipe({
+    id: 'claude-desktop',
+    versioned: false,
+    installOnly: true,
+    lead: (
+      <>
+        The Claude desktop app, pointed at the gateway through its own third-party-inference provider
+        rather than signed in to claude.ai. The command writes three values to the Windows registry
+        under <code>HKCU\SOFTWARE\Policies\Claude</code>; the app reads them the next time it starts and
+        lists the gateway&rsquo;s Claude models in its model picker. It is set up on Windows only.
+      </>
+    ),
+    notes: [
+      <>
+        The base URL carries no <code>/v1</code>: the app appends <code>/v1/messages</code> and{' '}
+        <code>/v1/models</code> itself. The key goes in <code>inferenceGatewayApiKey</code>, so there is
+        no update command — a change to the gateway&rsquo;s address is made by setting the client up
+        again, and the models it offers it discovers on its own.
+      </>,
+      <>
+        Enable it in the app first: Help › Troubleshooting › Enable Developer Mode, then Developer ›
+        Configure Third-Party Inference. A machine-wide policy under{' '}
+        <code>HKLM</code> would override this per-user one, so the app must have none set there.
+      </>,
+    ],
+  }),
+  new ClientRecipe({
     id: 'codex',
     versioned: true,
     lead: (

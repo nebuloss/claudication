@@ -85,7 +85,7 @@ export function SetupCard({
             </Button>
           </div>
           <ErrorBanner error={error} />
-          {c.installs && recipeFor(c.type.id) !== undefined && (
+          {c.installs && recipeFor(c.type.id) !== undefined && !recipeFor(c.type.id)?.installOnly && (
             <Muted>
               A change to its model names reaches that machine by the update command, on{' '}
               <InlineLink href={pathOf('clients', c.id, 'models')}>Models</InlineLink>.
@@ -172,19 +172,36 @@ function TypedSetup({
   if (secret === '' || files === null) return <Loading>Reading the key…</Loading>
   return (
     <>
-      <InstallCommand client={c} gateway={gateway} state={c.wire.install} onChanged={onChanged} />
-      <Note>
-        Each file carries this client&rsquo;s key and its model names, each described as the model it serves
-        now. Switching a name to a model with other limits — a smaller window, other effort levels — means
-        running the install command again, or once the client is set up, its update command, which carries no
-        key.
-      </Note>
-      <Note>
-        Each also registers the gateway&rsquo;s MCP server, <code>{gateway + types.mcpPath}</code>, under the name{' '}
-        <code>claudication</code> and with this client&rsquo;s key: tools for its own agent to read what it
-        serves and its limits — and, with <em>Agent may manage this client</em> on, to switch its names and make
-        its update command. Your other MCP servers stay as they are.
-      </Note>
+      <InstallCommand
+        client={c}
+        gateway={gateway}
+        state={c.wire.install}
+        onChanged={onChanged}
+        windowsOnly={recipe.installOnly}
+      />
+      {recipe.installOnly ? (
+        <Note>
+          The command writes the settings below to the Windows registry under{' '}
+          <code>HKCU\SOFTWARE\Policies\Claude</code>; {c.name} reads them the next time it starts. There is no
+          update command — the key lives in the registry value and {c.name} discovers the gateway&rsquo;s
+          models itself, so a change is made by setting the client up again.
+        </Note>
+      ) : (
+        <>
+          <Note>
+            Each file carries this client&rsquo;s key and its model names, each described as the model it serves
+            now. Switching a name to a model with other limits — a smaller window, other effort levels — means
+            running the install command again, or once the client is set up, its update command, which carries no
+            key.
+          </Note>
+          <Note>
+            Each also registers the gateway&rsquo;s MCP server, <code>{gateway + types.mcpPath}</code>, under the name{' '}
+            <code>claudication</code> and with this client&rsquo;s key: tools for its own agent to read what it
+            serves and its limits — and, with <em>Agent may manage this client</em> on, to switch its names and make
+            its update command. Your other MCP servers stay as they are.
+          </Note>
+        </>
+      )}
       <ClientBody recipe={recipe} gateway={gateway} secret={secret} files={files} />
     </>
   )
@@ -216,7 +233,7 @@ export function UpdateConfigCard({
   onChanged: () => void
 }) {
   const recipe = recipeFor(c.type.id)
-  if (!c.installs || !c.configured || recipe === undefined) return null
+  if (!c.installs || !c.configured || recipe === undefined || recipe.installOnly) return null
   const address = relayAddress(config)
   const gateway = address !== '' ? address : EXAMPLE_BASE
   const used = c.wire.update.used
@@ -256,14 +273,18 @@ function InstallCommand({
   state,
   onChanged,
   kind = 'install',
+  windowsOnly = false,
 }: {
   client: Client
   gateway: string
   state: InstallState
   onChanged: () => void
   kind?: 'install' | 'update'
+  windowsOnly?: boolean
 }) {
-  const [platform, setPlatform] = useState<Platform>(() => (/windows/i.test(navigator.userAgent) ? 'windows' : 'unix'))
+  const [platform, setPlatform] = useState<Platform>(() =>
+    windowsOnly || /windows/i.test(navigator.userAgent) ? 'windows' : 'unix',
+  )
   const { busy, error, run } = useAction()
   const now = useNow(1000)
 
@@ -282,15 +303,17 @@ function InstallCommand({
 
   return (
     <Stack gap={3}>
-      <Segmented
-        label="Platform"
-        value={platform}
-        onChange={setPlatform}
-        options={[
-          { id: 'unix', label: 'Linux and macOS', content: 'Linux & macOS' },
-          { id: 'windows', label: 'Windows', content: 'Windows' },
-        ]}
-      />
+      {!windowsOnly && (
+        <Segmented
+          label="Platform"
+          value={platform}
+          onChange={setPlatform}
+          options={[
+            { id: 'unix', label: 'Linux and macOS', content: 'Linux & macOS' },
+            { id: 'windows', label: 'Windows', content: 'Windows' },
+          ]}
+        />
+      )}
       {state.state === 'waiting' && state.token !== undefined && command !== '' && left > 0 ? (
         <>
           <CopyField label={platform === 'windows' ? 'PowerShell' : 'Terminal'} value={command}

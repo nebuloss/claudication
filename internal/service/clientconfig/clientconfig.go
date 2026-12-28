@@ -200,6 +200,10 @@ type fileSpec struct {
 type recipe struct {
 	id    string
 	files []fileSpec
+	// installOnly is a type with no update command: its one file carries the
+	// key and nothing an update would change (the Claude desktop app, whose
+	// registry value holds the key and whose models it discovers itself).
+	installOnly bool
 }
 
 // recipes are the typed clients' files. A custom client has none: its page
@@ -214,6 +218,17 @@ var recipes = []recipe{
 		// key is in rather than the key, so nothing else holds it.
 		target: install.File{Path: ".config/claudication/claude-code.sh", Env: true},
 		update: &updateRule{keep: []string{"ANTHROPIC_AUTH_TOKEN"}},
+	}}},
+	{id: "claude-desktop", installOnly: true, files: []fileSpec{{
+		label: `HKCU\SOFTWARE\Policies\Claude`, filename: "claude-desktop.json", lang: "json",
+		committed: "claude-desktop.json", write: asCommitted,
+		// The three managed settings that point the Claude desktop app at the
+		// gateway, written to the Windows registry (internal/service/install,
+		// Registry). The whole of what it writes — the app has no other
+		// settings of ours and discovers its models itself — so there is no
+		// update: installOnly, and the registry value holds the key an update
+		// could not carry (clients.ClaudeDesktop).
+		target: install.File{Registry: &install.Registry{Key: `SOFTWARE\Policies\Claude`}},
 	}}},
 	{id: "codex", files: []fileSpec{{
 		label: "~/.codex/config.toml", filename: "config.toml", lang: "toml",
@@ -319,6 +334,14 @@ func Writes(typeID string) bool {
 	return ok
 }
 
+// Updatable reports whether a type has an update command: a typed client
+// whose files can catch up to changed names without the key. An install-only
+// type has none (clients.ClaudeDesktop).
+func Updatable(typeID string) bool {
+	r, ok := recipeOf(typeID)
+	return ok && !r.installOnly
+}
+
 // write is each of a type's files for one client, at base, with key in it
 // where the committed file has the example's; "" leaves the example's.
 func (r recipe) write(s Setup, base, key string) []string {
@@ -377,7 +400,7 @@ func Install(typeID, label string, s Setup, base, key string) []install.File {
 // holds the key told to keep the one on disk, so the key goes nowhere.
 func Update(typeID, label string, s Setup, base string) []install.File {
 	r, ok := recipeOf(typeID)
-	if !ok {
+	if !ok || r.installOnly {
 		return nil
 	}
 	bodies := r.write(s, base, "")

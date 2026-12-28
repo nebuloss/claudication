@@ -30,6 +30,9 @@ func MakeUpdate(ctx context.Context, secrets Secrets, links *install.Links, c st
 	s Setup, base string) (string, time.Time, error) {
 	files := Update(c.Type, c.Spec().Label, s, base)
 	if files == nil {
+		if Writes(c.Type) {
+			return "", time.Time{}, errors.New(c.Spec().Label + " has no update command; set it up again to change its configuration")
+		}
 		return "", time.Time{}, errors.New("a custom client has no files to update")
 	}
 	marks := []string{store.KeyPrefix + c.Prefix}

@@ -675,6 +675,12 @@ export interface TypeSpec {
   slots: SlotSpec[]
   custom: boolean
   /**
+   * A typed client always in direct mode: it names real model ids, not slots,
+   * and has none of its own (the Claude desktop app, which discovers the
+   * gateway's models). Unlike a custom client it has a recipe and a fixed API.
+   */
+  direct?: boolean
+  /**
    * The role an operator's own slot takes, absent for a type with none: a
    * custom client's, and a typed one's ("picker"), which its files declare
    * so its model picker lists it.

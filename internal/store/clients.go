@@ -128,9 +128,15 @@ func (s *Store) CreateClient(ctx context.Context, name, typ string,
 		if err != nil {
 			return fmt.Errorf("create client: %w", err)
 		}
+		// A direct-mode type names real models from the start; every other
+		// starts in binding mode (a custom client may be switched to direct).
+		mode := clients.Binding
+		if t.Direct {
+			mode = clients.Direct
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO clients (key_id, type, mode, accent) VALUES (?, ?, ?, ?)`,
-			key.ID, t.ID, string(clients.Binding), nextAccent(used)); err != nil {
+			key.ID, t.ID, string(mode), nextAccent(used)); err != nil {
 			return fmt.Errorf("create client: %w", err)
 		}
 		now := time.Now()
@@ -431,8 +437,11 @@ func (s *Store) SetClientMode(ctx context.Context, keyID string, mode clients.Mo
 	if err != nil {
 		return err
 	}
-	if mode == clients.Direct && !c.Spec().Custom {
-		return invalidClient(c.Spec().Label + " names its own slots; only a custom client can name real models")
+	if !c.Spec().Custom {
+		// A typed client's mode is fixed by its type: a slot-naming one has no
+		// real ids to name, and a direct-mode one (the Claude desktop app) has
+		// no slots to bind.
+		return invalidClient(c.Spec().Label + "'s mode is set by its type and cannot be changed")
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE clients SET mode = ? WHERE key_id = ?`, string(mode), keyID); err != nil {
 		return fmt.Errorf("set client mode: %w", err)

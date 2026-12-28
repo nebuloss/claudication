@@ -192,6 +192,69 @@ func TestPowerShellScript(t *testing.T) {
 	}
 }
 
+// A registry file writes REG_SZ values under HKCU on Windows, in a settled
+// order, and does nothing but say so elsewhere.
+func TestRegistryFile(t *testing.T) {
+	b := Bundle{Key: "desktop", Files: []File{{
+		Client:   "Claude desktop app",
+		Registry: &Registry{Key: `SOFTWARE\Policies\Claude`},
+		Body:     `{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"https://gw","inferenceGatewayApiKey":"clc_x"}`,
+	}}}
+	if err := b.Validate(); err != nil {
+		t.Fatalf("a registry bundle was refused: %v", err)
+	}
+	ps := PowerShell(b)
+	for _, want := range []string{
+		`$k = 'HKCU:\SOFTWARE\Policies\Claude'`,
+		"New-Item -Path $k -Force | Out-Null",
+		`Set-ItemProperty -Path $k -Name 'inferenceGatewayApiKey' -Value 'clc_x' -Type String`,
+		`Set-ItemProperty -Path $k -Name 'inferenceGatewayBaseUrl' -Value 'https://gw' -Type String`,
+		`Set-ItemProperty -Path $k -Name 'inferenceProvider' -Value 'gateway' -Type String`,
+	} {
+		if !strings.Contains(ps, want) {
+			t.Errorf("missing %s in:\n%s", want, ps)
+		}
+	}
+	// In settled order, so the script is the same every time it is made.
+	if i, j := strings.Index(ps, "inferenceGatewayApiKey"), strings.Index(ps, "inferenceProvider"); i > j {
+		t.Error("registry values are not written in a settled order")
+	}
+	// No variables, so no "open a new terminal" tail.
+	if strings.Contains(ps, "Open a new terminal") {
+		t.Error("a registry-only script tells the user to open a terminal")
+	}
+	sh := Shell(b)
+	if !strings.Contains(sh, "Windows only") {
+		t.Errorf("the sh script does not say the client is Windows-only:\n%s", sh)
+	}
+	if strings.Contains(sh, "Set-ItemProperty") || strings.Contains(sh, "put \"") {
+		t.Error("the sh script tries to write the registry file")
+	}
+}
+
+// A registry file names no path and holds a readable flat object; anything
+// else is refused before a link is made.
+func TestRegistryFileValidated(t *testing.T) {
+	ok := `{"a":"b"}`
+	for name, f := range map[string]File{
+		"bad key":        {Registry: &Registry{Key: "../etc"}, Body: ok},
+		"a path too":     {Registry: &Registry{Key: `SOFTWARE\Claude`}, Path: ".x", Body: ok},
+		"a windows path": {Registry: &Registry{Key: `SOFTWARE\Claude`}, WindowsPath: "x", Body: ok},
+		"merged":         {Registry: &Registry{Key: `SOFTWARE\Claude`}, Merge: &Merge{Format: "json"}, Body: ok},
+		"not an object":  {Registry: &Registry{Key: `SOFTWARE\Claude`}, Body: `["a"]`},
+		"not strings":    {Registry: &Registry{Key: `SOFTWARE\Claude`}, Body: `{"a":1}`},
+		"empty":          {Registry: &Registry{Key: `SOFTWARE\Claude`}, Body: `{}`},
+		"odd name":       {Registry: &Registry{Key: `SOFTWARE\Claude`}, Body: `{"a b":"c"}`},
+	} {
+		if err := (Bundle{Files: []File{f}}).Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if err := (Bundle{Files: []File{{Registry: &Registry{Key: `SOFTWARE\Policies\Claude`}, Body: ok}}}).Validate(); err != nil {
+		t.Errorf("a good registry file was refused: %v", err)
+	}
+}
+
 // A code is eight symbols, dashed in the middle, read however it was typed.
 func TestCodeAsTyped(t *testing.T) {
 	for i := 0; i < 200; i++ {

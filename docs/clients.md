@@ -12,13 +12,15 @@ needs — the key, the address, its files and a one-line install command.
 | opencode | [`opencode.jsonc`](../configs/clients/opencode.jsonc) | Anthropic Messages | yes |
 | crush | [`crush.json`](../configs/clients/crush.json) | Anthropic Messages | no |
 | Antigravity CLI | [`antigravity-cli.sh`](../configs/clients/antigravity-cli.sh) + [`settings.json`](../configs/clients/antigravity-cli.json) | Gemini API | no |
+| Claude desktop app | [`claude-desktop.json`](../configs/clients/claude-desktop.json) → the Windows registry | Anthropic Messages | no |
 | Custom | nothing: the key, the addresses, its names and a snippet per SDK | any | — |
 
 Each type speaks its own API, fixed by the type: there is no choice to make,
 because every API reaches every model (see [client-apis.md](client-apis.md)).
 The files in `configs/clients/` are each type's starting point, complete and
-commented, with the names a new client of that type is given, and each
-registers the gateway's MCP server ([Agent tools](#agent-tools-mcp)). The
+commented, with the names a new client of that type is given, and each but the
+Claude desktop app registers the gateway's MCP server
+([Agent tools](#agent-tools-mcp)). The
 gateway writes them for a client with its own names and its own key, and its
 page shows them. Each type's table — its model
 fields, its default names, its API — is `go doc ./internal/service/clients`,
@@ -460,6 +462,30 @@ two variables — `GOOGLE_GEMINI_BASE_URL` and `GEMINI_API_KEY` — and needs no
 settings for it. It names real Gemini ids, its side calls among them, under
 names that follow its experiments, so make it a **Custom** client in direct
 mode and let it name the models the accounts serve.
+
+## The Claude desktop app
+
+The Claude desktop app can draw its inference from the gateway instead of
+signing in to claude.ai, through its own **third-party-inference** provider.
+Make a **Claude desktop app** client and run its install command on the
+Windows machine (**Windows only** for now): it writes three values to the
+registry under `HKCU\SOFTWARE\Policies\Claude` — the provider (`gateway`), the
+base URL, and the key — and the app reads them the next time it starts and
+lists the gateway's Claude models in its own model picker.
+
+- Enable it in the app first: **Help → Troubleshooting → Enable Developer
+  Mode**, then **Developer → Configure Third-Party Inference**. The registry
+  values are under the per-user hive (`HKCU`), so no administrator is needed; a
+  machine-wide policy under `HKLM` would override them and lock the in-app
+  window, so the app must have none set there.
+- The base URL carries no `/v1`: the app appends `/v1/messages` to send and
+  `/v1/models` to discover, so it is a plain Anthropic Messages client in
+  [direct mode](client-apis.md) — it is served the real `claude-*` ids, the
+  ones the connected accounts serve less any switched off for it on the
+  client's **Models** page.
+- There is **no update command**: the key lives in the registry value, which
+  an update could not carry, and the app discovers its models itself. A moved
+  gateway is set up again (regenerate the key).
 
 ## Before you run Codex
 

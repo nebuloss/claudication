@@ -25,6 +25,13 @@ export type RecipeData = {
    * do not.
    */
   versioned: boolean
+  /**
+   * No update command: the setup carries the key and nothing an update would
+   * change, so a change is made by setting the client up again (the Claude
+   * desktop app, whose registry value holds the key and whose models it
+   * discovers itself). Its configured note and update card are left out.
+   */
+  installOnly?: boolean
   lead: ReactNode
   notes?: ReactNode[]
 }
@@ -50,6 +57,11 @@ export class ClientRecipe {
 
   get notes(): ReactNode[] {
     return this.data.notes ?? []
+  }
+
+  /** No update command: a change is made by setting the client up again. */
+  get installOnly(): boolean {
+    return this.data.installOnly ?? false
   }
 
   /** The address to give this client, which may or may not carry /v1. */

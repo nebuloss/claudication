@@ -43,13 +43,19 @@ func TestNameIsPlain(t *testing.T) {
 // unique within a type: the files find a slot by role, and a client's names
 // are its own table.
 func TestTypesAreWellFormed(t *testing.T) {
-	native := map[string]Dialect{"claude-code": Messages, "crush": Messages, "opencode": Messages,
-		"codex": Responses, "antigravity-cli": GeminiAPI, "custom": ""}
+	native := map[string]Dialect{"claude-code": Messages, "claude-desktop": Messages, "crush": Messages,
+		"opencode": Messages, "codex": Responses, "antigravity-cli": GeminiAPI, "custom": ""}
 	for _, typ := range All {
 		if want, ok := native[typ.ID]; !ok || typ.API != want || (typ.API == "") != typ.Custom {
 			t.Errorf("%s speaks %q", typ.ID, typ.API)
 		}
-		if len(typ.Slots) == 0 {
+		// A direct typed client names real models, so it has no slots of its
+		// own and takes none; every other type has at least one.
+		if typ.Direct {
+			if len(typ.Slots) != 0 || typ.ExtraSlots != "" {
+				t.Errorf("%s is direct but names slots", typ.ID)
+			}
+		} else if len(typ.Slots) == 0 {
 			t.Errorf("%s has no slot", typ.ID)
 		}
 		ids, roles, names := map[string]bool{}, map[Role]bool{}, map[string]bool{}

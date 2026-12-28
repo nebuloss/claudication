@@ -52,10 +52,12 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -111,6 +113,24 @@ type File struct {
 	// client without one, so a script finding it missing changes nothing
 	// and says the machine was never set up with this client.
 	Existing bool `json:"existing,omitempty"`
+	// Registry, when set, writes the body's values under a key of the Windows
+	// registry instead of to a path, and is skipped elsewhere with a note
+	// that the client is Windows-only: the Claude desktop app reads its
+	// gateway settings from HKCU\SOFTWARE\Policies\Claude, which has no
+	// cross-platform file (internal/service/clientconfig). Path is empty for
+	// such a file; Body is a flat JSON object of string values, each written
+	// REG_SZ, and it carries no key on an update (there is none to carry —
+	// the app discovers its models, so these clients have no update).
+	Registry *Registry `json:"registry,omitempty"`
+}
+
+// Registry is the Windows registry key a File's values go under, below HKCU.
+type Registry struct {
+	// Key is the subkey under HKEY_CURRENT_USER: backslash-separated plain
+	// names, e.g. SOFTWARE\Policies\Claude. HKCU needs no administrator and
+	// is read without a policy source making the app's own window read-only
+	// (docs/clients.md).
+	Key string `json:"key"`
 }
 
 // NeverSetUp is what a script says when an update finds no setup to update.
@@ -306,6 +326,60 @@ const (
 // no "..", nothing a shell or PowerShell would read as anything but text.
 var safePath = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 
+// registryKey is a subkey under HKCU of plain names, so nothing in it is read
+// as anything but a key, and registryName one value name of the same.
+var (
+	registryKey  = regexp.MustCompile(`^[A-Za-z0-9._-]+(\\[A-Za-z0-9._-]+)*$`)
+	registryName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
+// values reads a registry file's body as the flat object of string values it
+// must be, and errors if it is anything else.
+func (r *Registry) values(body string) (map[string]string, error) {
+	var m map[string]string
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return nil, fmt.Errorf("registry body is not a flat JSON object of strings: %w", err)
+	}
+	if len(m) == 0 {
+		return nil, errors.New("registry body sets no values")
+	}
+	for name := range m {
+		if !registryName.MatchString(name) {
+			return nil, fmt.Errorf("%q is not a plain registry value name", name)
+		}
+	}
+	return m, nil
+}
+
+// validate checks a registry file: it writes to the registry, not a path, so
+// it names no Path and no file placement, and its body is readable values.
+func (r *Registry) validate(f File) error {
+	if !registryKey.MatchString(r.Key) {
+		return fmt.Errorf("%q is not a registry key of plain names under HKCU", r.Key)
+	}
+	if f.Path != "" || f.WindowsPath != "" {
+		return fmt.Errorf("%s: a registry file names no path", r.Key)
+	}
+	if f.Env || f.Merge != nil || f.Stale != nil || f.Existing {
+		return fmt.Errorf("%s: a registry file is written whole, not merged, sourced or kept", r.Key)
+	}
+	_, err := r.values(f.Body)
+	return err
+}
+
+// sortedNames is a registry body's value names in order, so a script's lines
+// are the same every time it is made.
+func sortedNames(m map[string]string) []string {
+	names := make([]string, 0, len(m))
+	for name := range m {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Validate refuses a bundle that could write anywhere but under the home
 // directory, or that is larger than any real configuration.
 func (b Bundle) Validate() error {
@@ -317,6 +391,13 @@ func (b Bundle) Validate() error {
 	}
 	total := 0
 	for _, f := range b.Files {
+		if f.Registry != nil {
+			if err := f.Registry.validate(f); err != nil {
+				return err
+			}
+			total += len(f.Body)
+			continue
+		}
 		paths := []string{f.Path}
 		if f.WindowsPath != "" {
 			paths = append(paths, f.WindowsPath)
@@ -694,6 +775,12 @@ put() {
 	s.WriteString(shellPreflight(b))
 	var sourced []string
 	for _, f := range b.Files {
+		if f.Registry != nil {
+			// Written to the Windows registry; there is nothing to write here.
+			fmt.Fprintf(&s, "\n# %s\necho %s\n", f.Client,
+				shQuote("claudication: "+f.Client+" is set up on Windows only; run its command there."))
+			continue
+		}
 		path := `$HOME/` + f.Path
 		switch {
 		case f.Merge == nil:
@@ -933,6 +1020,19 @@ function Merge-ClaudicationFile([string]$rel, [string]$format, [string]$b64, [st
 	}
 	s.WriteString(psPreflight(b))
 	for _, f := range b.Files {
+		if f.Registry != nil {
+			values, _ := f.Registry.values(f.Body) // validated when the bundle was made
+			keyPath := `HKCU:\` + f.Registry.Key
+			fmt.Fprintf(&s, "\n# %s: HKCU\\%s\n$k = %s\nNew-Item -Path $k -Force | Out-Null\n",
+				f.Client, f.Registry.Key, psQuote(keyPath))
+			for _, name := range sortedNames(values) {
+				fmt.Fprintf(&s, "Set-ItemProperty -Path $k -Name %s -Value %s -Type String\n",
+					psQuote(name), psQuote(values[name]))
+			}
+			fmt.Fprintf(&s, "Write-Host %s\n",
+				psQuote("claudication: "+f.Client+" configured in HKCU\\"+f.Registry.Key+". Restart it to pick it up."))
+			continue
+		}
 		if f.Env {
 			var keep []string
 			if f.Merge != nil {
@@ -977,7 +1077,14 @@ function Merge-ClaudicationFile([string]$rel, [string]$format, [string]$b64, [st
 				psQuote(strings.ReplaceAll(f.Stale.WindowsPath, "/", `\`)), strings.Join(stale, ", "))
 		}
 	}
-	s.WriteString("\nWrite-Host 'claudication: done. Open a new terminal for the variables to apply.'\n")
+	done := "claudication: done."
+	for _, f := range b.Files {
+		if f.Env {
+			done += " Open a new terminal for the variables to apply."
+			break
+		}
+	}
+	fmt.Fprintf(&s, "\nWrite-Host %s\n", psQuote(done))
 	return s.String()
 }
 

@@ -312,6 +312,13 @@ type Type struct {
 	// Custom is the type with no recipe: no files to write, slots of the
 	// operator's own naming, and a direct mode.
 	Custom bool `json:"custom"`
+	// Direct is a typed client that is always in direct mode: it names real
+	// model ids, not slots, and has none of its own — a tool that discovers
+	// the gateway's models from GET /v1/models and has no field to put a slot
+	// name in. It differs from Custom in having a recipe (files the gateway
+	// writes) and a fixed API; its stored mode is Direct from creation and
+	// cannot be changed (internal/store, CreateClient and SetClientMode).
+	Direct bool `json:"direct,omitempty"`
 	// ExtraSlots is the role an operator's own slot takes on this type, and
 	// "" for a type that has none: one whose configuration could not declare
 	// a model it does not name in a field. A custom client's are RoleCustom,
@@ -750,6 +757,42 @@ var AntigravityCLI = Type{
 	},
 }
 
+// ClaudeDesktop is the Claude desktop app pointed at the gateway through its
+// own third-party-inference provider rather than signed in to claude.ai.
+//
+// Read from the app's managed-settings documentation and measured against
+// 1.2581.0 on Windows (2026-12-27). The app has an inference provider named
+// "gateway", configured by three managed settings and nothing else:
+//
+//	inferenceProvider        "gateway"
+//	inferenceGatewayBaseUrl  the gateway's root, with no /v1 — the app appends
+//	                         /v1/messages to POST and /v1/models to discover
+//	inferenceGatewayApiKey   the client's clc_ key, sent as the default auth
+//	                         scheme bearer (Authorization: Bearer <key>)
+//
+// So the app is a plain Anthropic Messages client: streaming, tool use, the
+// wire the gateway already serves natively, no translation. It lists the
+// models it offers from GET /v1/models, keeping the ones whose id reads as
+// Claude — which is why this is a direct-mode client (it is served the real
+// claude-* ids, internal/service/models, Offered), not a slot-naming one.
+//
+// Managed settings live in the Windows registry under
+// HKCU\SOFTWARE\Policies\Claude as REG_SZ values (the user hive, so no
+// administrator and no HKLM policy, which would make the app ignore HKCU and
+// lock its in-app window); the install command writes them there
+// (internal/service/clientconfig, configs/clients/claude-desktop.json). The
+// feature exists on macOS and Linux too, with a plist and a root-owned file,
+// but the install is Windows-only for now (the sh script says so).
+//
+// There is no update command: the key lives in the registry value, which an
+// update would not carry, and the app discovers its models itself, so an
+// update has nothing to change. A moved gateway is set up again.
+var ClaudeDesktop = Type{
+	ID: "claude-desktop", Label: "Claude desktop app",
+	API:    Messages,
+	Direct: true,
+}
+
 // Custom is a tool the gateway has no recipe for: its page shows the key, the
 // base URLs and the slot names, and the operator names its slots — or, in
 // direct mode, lets it name real models. It starts with one slot, and its key
@@ -767,7 +810,7 @@ var Custom = Type{
 }
 
 // All are the types, in the order the UI offers them.
-var All = []Type{ClaudeCode, Codex, Opencode, Crush, AntigravityCLI, Custom}
+var All = []Type{ClaudeCode, ClaudeDesktop, Codex, Opencode, Crush, AntigravityCLI, Custom}
 
 // Find is a type by id.
 func Find(id string) (Type, bool) {

@@ -745,6 +745,9 @@ func (a *Agent) updateConfig(ctx context.Context, c store.Client, args json.RawM
 	if !clientconfig.Writes(c.Type) {
 		return nil, "", "", mcp.Refuse("a custom client has no configuration files of the gateway's to update")
 	}
+	if !clientconfig.Updatable(c.Type) {
+		return nil, "", "", mcp.Refuse(c.Spec().Label + " has no update command; it is set up again to change its configuration")
+	}
 	if c.ConfiguredAt == nil {
 		return nil, "", "", mcp.Refuse("this client is not set up yet: its install command, on its page, sets it up")
 	}
