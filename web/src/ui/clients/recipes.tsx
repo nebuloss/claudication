@@ -47,8 +47,9 @@ export const RECIPES: ClientRecipe[] = [
       </>,
       <>
         Enable it in the app first: Help › Troubleshooting › Enable Developer Mode, then Developer ›
-        Configure Third-Party Inference, and fully quit and reopen the app after the install — it reads
-        its configuration only at launch.
+        Configure Third-Party Inference — where, without administrator, you can also enter the three
+        values above by hand instead of running the command. Fully quit and reopen the app after any
+        change; it reads its configuration only at launch.
       </>,
     ],
   }),

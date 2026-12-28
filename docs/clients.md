@@ -493,10 +493,13 @@ lists the gateway's Claude models in its own model picker.
   an update could not carry, and the app discovers its models itself. A moved
   gateway is set up again (regenerate the key).
 
-Without administrator rights, the alternative is the app's own **Import
-configuration…** in the third-party-inference window (writing
-`%LOCALAPPDATA%\Claude-3p\configLibrary\`); the gateway does not generate that
-file.
+**Without administrator** there is no command: open the app's **Developer →
+Configure Third-Party Inference** and enter the three values the client's page
+shows — provider `gateway`, the base URL, the key. The app keeps them per user
+(its key store is encrypted per account), which is why the gateway cannot
+script this route and why copying the app's own `%LOCALAPPDATA%\Claude-3p\`
+files into a setup is unsupported. The registry command is the unattended
+route; this is the by-hand one.
 
 ## Before you run Codex
 

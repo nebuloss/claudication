@@ -181,11 +181,13 @@ function TypedSetup({
       />
       {recipe.installOnly ? (
         <Note>
-          The command writes the settings below as machine policy in the Windows registry under{' '}
-          <code>HKLM\SOFTWARE\Policies\Claude</code>, which needs administrator — it elevates (a UAC prompt), or
-          run it from an elevated PowerShell to skip that. {c.name} reads them the next time it starts. There is
-          no update command — the key lives in the registry value and {c.name} discovers the gateway&rsquo;s
-          models itself, so a change is made by setting the client up again.
+          Two ways to point {c.name} here. <strong>Without administrator:</strong> open the app&rsquo;s{' '}
+          <em>Developer → Configure Third-Party Inference</em> and enter the three values below yourself — no
+          command. <strong>Unattended:</strong> run the command above, which writes them as machine policy in
+          the registry under <code>HKLM\SOFTWARE\Policies\Claude</code>; the <code>…\Policies\…</code> key needs
+          administrator, so it elevates (run it from an elevated PowerShell to skip the prompt). Either way,
+          fully quit and reopen the app afterwards. There is no update command — the key lives in the setting and
+          the app discovers its models itself, so a change is made by setting the client up again.
         </Note>
       ) : (
         <>
