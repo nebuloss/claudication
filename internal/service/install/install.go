@@ -559,9 +559,16 @@ if [ -z "$code" ]; then
 fi
 url=` + shQuote(base+"/i/") + `"$code?shell=sh"
 if command -v curl >/dev/null 2>&1; then
+	# No -f: a bad or used code answers with a script that says so, and this
+	# shows its body whatever the status. wget discards the body on an error
+	# status (no portable flag keeps it — busybox has none), so there we only
+	# know it failed; say that rather than pipe nothing into sh and do nothing.
 	curl -sL "$url" | sh
+elif body=$(wget -qO- "$url"); then
+	printf '%s' "$body" | sh
 else
-	wget -qO- "$url" | sh
+	echo 'claudication: could not fetch the setup script; use the command with the code in it, from the client page.' >&2
+	exit 1
 fi
 `
 }

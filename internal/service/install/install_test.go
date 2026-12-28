@@ -319,6 +319,11 @@ func TestPrompt(t *testing.T) {
 	if !strings.Contains(script, `url='https://gw.example:8443/i/'"$code?shell=sh"`) || !strings.Contains(script, "</dev/tty") {
 		t.Errorf("sh:\n%s", script)
 	}
+	// wget discards the body on an error status, so the fallback must notice
+	// the failure and say so rather than pipe nothing into sh and do nothing.
+	if !strings.Contains(script, `elif body=$(wget -qO- "$url"); then`) || !strings.Contains(script, "could not fetch the setup script") {
+		t.Errorf("sh wget fallback does not handle failure:\n%s", script)
+	}
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")
