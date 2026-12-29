@@ -348,6 +348,69 @@ func (s *Store) KeySpend(ctx context.Context, keyID string, since time.Time) (in
 	return n, nil
 }
 
+// ChatModelTokens is one chat's use of one model since a moment: the row the
+// agents view (internal/httpapi/agent) breaks a session down by. Reasoning is
+// the part of output the model spent reasoning, already counted in it
+// (UsageEvent.ReasoningTokens).
+type ChatModelTokens struct {
+	ConversationID   string
+	Model            string
+	Requests         int64
+	Errors           int64
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	ReasoningTokens  int64
+}
+
+// KeyChatModels breaks one key's chats down by model since a point in time,
+// one row per (conversation, model): what an orchestrator's agents tool reads
+// to see each of its agent-sessions and the models each is spending on. The
+// chat rollup (ChatsIn) already gives a session's title, context and totals;
+// this is the one thing it does not, tokens per model within a session.
+//
+// Scoped to the one key, so it is only ever that client's own sessions — the
+// key is the fleet boundary. Requests that named no conversation are left out,
+// as they are from the chats list, since a row lumping unrelated traffic
+// together is no session. Counted rows only (relayed and the gateway's own
+// titling), as every other breakdown counts them.
+func (s *Store) KeyChatModels(ctx context.Context, keyID string, since time.Time) ([]ChatModelTokens, error) {
+	if keyID == "" {
+		return nil, nil
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT conversation_id,
+		        CASE WHEN model = '' THEN '(none)' ELSE model END,
+		        COUNT(*),
+		        COALESCE(SUM(`+sqlIsError+`), 0),
+		        COALESCE(SUM(input_tokens), 0),
+		        COALESCE(SUM(output_tokens), 0),
+		        COALESCE(SUM(cache_read_tokens), 0),
+		        COALESCE(SUM(cache_write_tokens), 0),
+		        COALESCE(SUM(reasoning_tokens), 0)
+		   FROM usage_events
+		  WHERE `+sqlCounted+` AND at >= ? AND key_id = ? AND conversation_id <> ''
+		  GROUP BY conversation_id, model
+		  ORDER BY conversation_id, SUM(`+sqlTokens+`) DESC`,
+		ms(since), keyID)
+	if err != nil {
+		return nil, fmt.Errorf("key chat models: %w", err)
+	}
+	defer rows.Close()
+	var out []ChatModelTokens
+	for rows.Next() {
+		var m ChatModelTokens
+		if err := rows.Scan(&m.ConversationID, &m.Model, &m.Requests, &m.Errors,
+			&m.InputTokens, &m.OutputTokens, &m.CacheReadTokens, &m.CacheWriteTokens,
+			&m.ReasoningTokens); err != nil {
+			return nil, fmt.Errorf("key chat models: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // OldestSpendAt is when the earliest still-counted request for a key happened,
 // so a refusal can say when the budget starts freeing up rather than telling
 // the client to guess.

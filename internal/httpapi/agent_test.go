@@ -123,7 +123,7 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 				t.Errorf("bind_model does not point at the per-chat pickers: %v", tool["description"])
 			}
 		}
-		if strings.Join(names, ",") != "status,usage,list_models,client,chats,name_chat,bind_model,add_model,remove_model,update_config" {
+		if strings.Join(names, ",") != "status,usage,list_models,client,chats,agents,name_chat,bind_model,add_model,remove_model,update_config" {
 			t.Errorf("tools: %v", names)
 		}
 		sc, text, isErr := cl.tool("client", `{}`)
@@ -509,6 +509,83 @@ func TestMCPNameChat(t *testing.T) {
 	}
 	if _, text, isErr := cl.tool("name_chat", `{"chat_id":"sess-mine","title":"   "}`); !isErr || !strings.Contains(text, "empty") {
 		t.Errorf("an empty title: %v %s", isErr, text)
+	}
+}
+
+// agents lists this client's sessions most recent first, each broken down by
+// model, with the shared per-key budget reported once.
+func TestMCPAgents(t *testing.T) {
+	_, st, url := mcpServer(t)
+	ctx := context.Background()
+	c, plain := newClient(t, st, "orch", "claude-code", nil)
+	older := time.Now().Add(-10 * time.Minute)
+	newer := time.Now().Add(-time.Minute)
+	for _, e := range []store.UsageEvent{
+		// sess-b: older, one model.
+		{At: older, KeyID: c.ID, Path: "/v1/messages", Status: 200, ConversationID: "sess-b",
+			Model: "claude-opus-5-6", InputTokens: 40, OutputTokens: 20},
+		// sess-a: newer, two models, with cache and reasoning.
+		{At: newer, KeyID: c.ID, Path: "/v1/messages", Status: 200, ConversationID: "sess-a",
+			Model: "claude-opus-5-6", InputTokens: 100, OutputTokens: 50, CacheReadTokens: 1000, ReasoningTokens: 20},
+		{At: newer.Add(time.Second), KeyID: c.ID, Path: "/v1/messages", Status: 200, ConversationID: "sess-a",
+			Model: "claude-haiku-5-5", InputTokens: 10, OutputTokens: 5},
+	} {
+		if _, err := st.RecordUsage(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
+
+	sc, text, isErr := cl.tool("agents", `{}`)
+	if isErr {
+		t.Fatalf("agents: %s", text)
+	}
+	list := sc["agents"].([]any)
+	if len(list) != 2 {
+		t.Fatalf("agents: want 2, got %d: %v", len(list), list)
+	}
+	a0 := list[0].(map[string]any)
+	if a0["chat_id"] != "sess-a" {
+		t.Errorf("most recent first: %v", a0["chat_id"])
+	}
+	if tot := a0["tokens"].(map[string]any)["total"].(float64); tot != 1165 {
+		t.Errorf("sess-a total tokens: want 1165, got %v", tot)
+	}
+	byModel := a0["by_model"].([]any)
+	if len(byModel) != 2 {
+		t.Fatalf("sess-a by_model: %v", byModel)
+	}
+	// Heaviest by tokens first: opus (1150) before haiku (15).
+	opus := byModel[0].(map[string]any)
+	ot := opus["tokens"].(map[string]any)
+	if opus["model"] != "claude-opus-5-6" || ot["total"].(float64) != 1150 ||
+		ot["cache"].(float64) != 1000 || ot["reasoning"].(float64) != 20 {
+		t.Errorf("sess-a heaviest model: %v %v", opus["model"], ot)
+	}
+	a1 := list[1].(map[string]any)
+	if a1["chat_id"] != "sess-b" || a1["tokens"].(map[string]any)["total"].(float64) != 60 {
+		t.Errorf("sess-b: %v", a1)
+	}
+	// The shared ceiling, read once: every counted token on the key.
+	if window := sc["key"].(map[string]any)["tokens_in_budget_window"].(float64); window != 1225 {
+		t.Errorf("key budget window: want 1225, got %v", window)
+	}
+
+	// chat_id narrows to one session.
+	sc, text, isErr = cl.tool("agents", `{"chat_id":"sess-b"}`)
+	if isErr {
+		t.Fatalf("agents chat_id: %s", text)
+	}
+	if one := sc["agents"].([]any); len(one) != 1 || one[0].(map[string]any)["chat_id"] != "sess-b" {
+		t.Errorf("chat_id filter: %v", one)
+	}
+	// An unknown session is refused, not answered empty.
+	if _, text, isErr := cl.tool("agents", `{"chat_id":"sess-nope"}`); !isErr || !strings.Contains(text, "no session") {
+		t.Errorf("unknown chat_id: %v %s", isErr, text)
+	}
+	// A bad since is a params error.
+	if _, text, isErr := cl.tool("agents", `{"since":"yesterday"}`); !isErr || !strings.Contains(text, "RFC 3339") {
+		t.Errorf("bad since: %v %s", isErr, text)
 	}
 }
 

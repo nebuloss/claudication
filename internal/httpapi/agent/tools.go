@@ -102,6 +102,28 @@ func (a *Agent) tools() []mcp.Tool {
 			Call:        a.chats,
 		},
 		{
+			Name: "agents", Title: "This client's sessions and their cost", ReadOnly: true,
+			Description: "This client's sessions (its chats) over the last week, most recently active first — for an " +
+				"orchestrator running a fleet, each one a managed agent: its id and title, when it was last active, its " +
+				"requests, and — the point of this tool — its tokens broken down by model, so you can see which agent on " +
+				"which model is spending. Each session also carries its context size now (what it resends each turn) and " +
+				"how often it compacted. With since (an RFC 3339 time, such as when a run began) tokens are counted from " +
+				"then; without it, the last week. With chat_id, only that one session. The shared ceiling is reported " +
+				"once under \"key\": this client's single key's token budget and what the whole fleet has spent of it in " +
+				"the budget window, since every session here draws on the same key — so stopping one agent frees budget " +
+				"for the others. open_now and the budget are the key's, not per session, and this gateway can refuse the " +
+				"whole key but not one session. For how full the provider subscriptions are, use usage. Changes nothing.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "since": {"type": "string", "format": "date-time", "description": "Count each session's tokens from this moment, e.g. when a run began: 2026-12-14T09:30:00Z. Default: the last week."},
+    "chat_id": {"type": "string", "description": "Only this session, by its id from the chats or agents tool. Default: every session."}
+  },
+  "additionalProperties": false
+}`),
+			Call: a.agents,
+		},
+		{
 			Name: "name_chat", Title: "Name a chat",
 			Description: "Sets the title the gateway shows for one of this client's chats — in its admin UI's chat " +
 				"list and request log — as an administrator's rename does: it replaces the title the client gave " +
@@ -494,6 +516,165 @@ func (a *Agent) chats(ctx context.Context, _ json.RawMessage) (any, error) {
 		out = append(out, e)
 	}
 	return map[string]any{"chats": out, "current": current}, nil
+}
+
+// agentsPage is the most sessions the agents tool lists at once, most
+// recently active first — enough for a sizeable fleet, bounded so the context
+// and model lookups stay cheap on a between-steps poll.
+const agentsPage = 50
+
+func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
+	var in struct {
+		Since  string `json:"since"`
+		ChatID string `json:"chat_id"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	since := time.Now().Add(-chatWindow)
+	if s := strings.TrimSpace(in.Since); s != "" {
+		t, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			return nil, &mcp.ParamsError{Message: "since is an RFC 3339 time, such as 2026-12-14T09:30:00Z"}
+		}
+		if t.After(time.Now()) {
+			return nil, &mcp.ParamsError{Message: "since is in the future"}
+		}
+		since = t
+	}
+	c, err := a.self(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !a.d.Config.Usage.Enabled() {
+		return nil, mcp.Refuse("this gateway keeps no request history, so it has no sessions to list")
+	}
+	// Each session this key owns, with its title, context and totals, as the
+	// chats tool reads them — scoped to this client's key.
+	rep, err := a.d.Store.ChatsIn(ctx, since, store.MaxChatsPage, store.UsageScope{KeyID: c.ID})
+	if err != nil {
+		return nil, err
+	}
+	// The one thing the chat rollup lacks: tokens per (session, model), folded
+	// onto each session below so an orchestrator sees which model an agent is
+	// spending on.
+	models, err := a.d.Store.KeyChatModels(ctx, c.ID, since)
+	if err != nil {
+		return nil, err
+	}
+	byChat := map[string][]store.ChatModelTokens{}
+	for _, m := range models {
+		byChat[m.ConversationID] = append(byChat[m.ConversationID], m)
+	}
+
+	// Most recently active first: the agents an orchestrator is running now,
+	// not the ones that cost the most (the chats tool's order).
+	sort.SliceStable(rep.Chats, func(i, j int) bool { return rep.Chats[i].Last.After(rep.Chats[j].Last) })
+
+	current := conversation(ctx)
+	wanted := strings.TrimSpace(in.ChatID)
+
+	type tokenKinds struct {
+		Input     int64 `json:"input"`
+		Output    int64 `json:"output"`
+		Cache     int64 `json:"cache"`
+		Reasoning int64 `json:"reasoning,omitempty"`
+		Total     int64 `json:"total"`
+	}
+	type modelSpend struct {
+		Model    string     `json:"model"`
+		Requests int64      `json:"requests"`
+		Errors   int64      `json:"errors,omitempty"`
+		Tokens   tokenKinds `json:"tokens"`
+	}
+	type session struct {
+		ChatID   string            `json:"chat_id"`
+		Title    string            `json:"title,omitempty"`
+		Named    string            `json:"named_by,omitempty"`
+		Surface  string            `json:"surface,omitempty"`
+		Last     string            `json:"last_active"`
+		Current  bool              `json:"current,omitempty"`
+		Requests int64             `json:"requests"`
+		Turns    int64             `json:"turns"`
+		Errors   int64             `json:"errors,omitempty"`
+		Tokens   tokenKinds        `json:"tokens"`
+		Context  store.ChatContext `json:"context"`
+		ByModel  []modelSpend      `json:"by_model"`
+	}
+
+	agents := []session{}
+	for _, ch := range rep.Chats {
+		if wanted != "" && ch.ID != wanted {
+			continue
+		}
+		if len(agents) == agentsPage {
+			break
+		}
+		e := session{
+			ChatID: ch.ID, Title: ch.Title, Surface: ch.Surface,
+			Last: ch.Last.UTC().Format(time.RFC3339), Current: ch.ID == current,
+			Requests: ch.Requests, Turns: ch.Turns, Errors: ch.Errors,
+			Context: ch.Context, ByModel: []modelSpend{},
+		}
+		if ch.TitleManual {
+			e.Named = "by hand (an administrator, or name_chat)"
+		}
+		for _, m := range byChat[ch.ID] {
+			cache := m.CacheReadTokens + m.CacheWriteTokens
+			total := m.InputTokens + m.OutputTokens + cache
+			e.ByModel = append(e.ByModel, modelSpend{
+				Model: m.Model, Requests: m.Requests, Errors: m.Errors,
+				Tokens: tokenKinds{Input: m.InputTokens, Output: m.OutputTokens, Cache: cache,
+					Reasoning: m.ReasoningTokens, Total: total},
+			})
+			e.Tokens.Input += m.InputTokens
+			e.Tokens.Output += m.OutputTokens
+			e.Tokens.Cache += cache
+			e.Tokens.Reasoning += m.ReasoningTokens
+			e.Tokens.Total += total
+		}
+		agents = append(agents, e)
+	}
+	if wanted != "" && len(agents) == 0 {
+		return nil, mcp.Refuse("no session " + wanted + " of this client's in that window; the chats tool lists them")
+	}
+
+	// The ceiling they share: the key's budget-window spend and limit, read
+	// once for the whole fleet since the budget is per key. The same figures
+	// status reports; period only picks KeyActivity's first window, which the
+	// requests count (discarded here) uses.
+	now := time.Now()
+	period := c.Period()
+	if c.RPMLimit == 0 {
+		period = time.Minute
+	}
+	_, day, err := a.d.Store.KeyActivity(ctx, c.ID, now.Add(-period), now.Add(-limits.BudgetWindow))
+	if err != nil {
+		return nil, err
+	}
+	key := map[string]any{
+		"token_budget":            c.TokenBudget,
+		"budget_hours":            int(limits.BudgetWindow.Hours()),
+		"tokens_in_budget_window": day,
+		"open_now":                a.d.InFlight.Open(c.ID),
+	}
+	if c.TokenBudget == 0 {
+		key["token_budget_note"] = "0 is no budget"
+	}
+
+	out := map[string]any{
+		"since":  since.UTC().Format(time.RFC3339),
+		"agents": agents,
+		"key":    key,
+		"note": "Each agent is one of this client's sessions (chats) — for an orchestrator, one managed agent — with its " +
+			"tokens since `since`, broken down by model. The token budget is this client's one key's, shared by every " +
+			"session here, so stopping one agent frees it for the others; open_now and the budget are the whole key's, " +
+			"not per session. For subscription fullness use the usage tool.",
+	}
+	if current != "" {
+		out["current"] = current
+	}
+	return out, nil
 }
 
 func (a *Agent) nameChat(ctx context.Context, args json.RawMessage) (any, error) {

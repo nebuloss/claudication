@@ -1,9 +1,13 @@
 # Design: agent token budgets and load balancing
 
-**Status: proposal. Nothing here is built yet.** This is a design note, not a
-record of how the gateway behaves. It is deliberately not in the operator index
-([README.md](README.md)) so it is not mistaken for a feature. Delete it, or
-fold the parts that ship into the factual docs, once it is built.
+**Status: proposal. Stage 1 has shipped** — the `agents` read tool, the
+same-machine per-session, per-model readout below
+([mcp.md](mcp.md#following-a-fleet-of-agents)). The rest — the per-session
+gate, and the cross-machine run id — is still design. This is a design note,
+not a record of how the gateway behaves; it is deliberately not in the operator
+index ([README.md](README.md)) so it is not mistaken for a built feature. Fold
+each part into the factual docs as it ships, and delete this once it is all
+built.
 
 ## The goal
 
@@ -304,10 +308,11 @@ same way. The orchestrator sees it and reacts.
 
 ## A staged plan
 
-1. **Same machine, one key** (build first): the `agents` read tool — per
-   session (agent), tokens by model since a moment, context, open-now, plus the
-   key total and budget. A `(ConversationID, Model)` query; **no capture**. Low
-   risk — reuses `chats` grouping and the usage rows.
+1. **Same machine, one key** — *shipped*: the `agents` read tool — per session
+   (agent), tokens by model since a moment, context, plus the shared key total
+   and budget. A `(ConversationID, Model)` query (`store.KeyChatModels`); **no
+   capture**. Reuses `chats` grouping and the usage rows
+   ([mcp.md](mcp.md#following-a-fleet-of-agents)).
 2. Per-model cost beside each agent, honest about subscription vs DeepSeek.
 3. A per-session (and per-key) budget gate keyed by `ConversationID` — refuse
    the next request on an over-budget agent (extends `gateway/budget.go`).

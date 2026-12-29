@@ -16,7 +16,8 @@
 //
 // Two tiers:
 //
-//	read    status, usage, list_models, client, chats, name_chat — always
+//	read    status, usage, list_models, client, chats, agents, name_chat —
+//	        always
 //	manage  bind_model, add_model, remove_model, update_config — only while
 //	        the client's "Agent may manage this client" switch is on
 //	        (agent_manage in schema.sql), off by default
@@ -71,6 +72,7 @@ type Store interface {
 	KeySecret(ctx context.Context, id string) (string, error)
 	KeyActivity(ctx context.Context, keyID string, periodSince, daySince time.Time) (int, int64, error)
 	ChatsIn(ctx context.Context, since time.Time, limit int, scope store.UsageScope) (store.ChatReport, error)
+	KeyChatModels(ctx context.Context, keyID string, since time.Time) ([]store.ChatModelTokens, error)
 	ChatOfKey(ctx context.Context, id, keyID string) (bool, error)
 	SetManualTitle(ctx context.Context, id, title string) (string, error)
 }

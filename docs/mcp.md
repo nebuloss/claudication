@@ -29,6 +29,7 @@ is `go doc ./internal/mcp`, and the tools and their handlers
 | `list_models` | read | What its names may be bound to now — each model once, with its window, output cap, effort levels, and under `follow` the targets that serve it today — from the same rule as the page's menu |
 | `client` | read | Its type, API and mode, each name with its binding and what serves it now (or why nothing can), whether it takes names of its own |
 | `chats` | read | Its chats of the last week, most recent first: id, title, last activity |
+| `agents` | read | Its sessions of the last week, most recent first, each with tokens **by model** since a moment (`since`) and its context size — for an orchestrator, its managed agents ([below](#following-a-fleet-of-agents)); the shared per-key budget is reported once |
 | `name_chat` | read | Sets a chat's title, as an operator's rename does ([below](#name_chat)) — a write, but it needs no manage switch |
 | `bind_model` | manage | Binds one of its names to a model or target `list_models` offers; nothing else is accepted |
 | `add_model`, `remove_model` | manage | A name of its own for its picker, on a type that takes them; the type's own names stay |
@@ -52,6 +53,24 @@ instructions (`CLAUDE.md`, `AGENTS.md`). The figures are the accounts' polled
 usage, every few minutes, and the client's part is the estimate its page
 shows: its share of the gateway's traffic on each account, so anything else
 using the same accounts counts as the gateway's clients.
+
+## Following a fleet of agents
+
+An orchestrator that runs other agents as **separate sessions under one key**
+— Claude Code's parallel agents are one case — follows them with `agents`.
+Each of the key's sessions is one entry: its id and title, when it was last
+active, its requests, its context size, and its tokens broken down **by model**
+since `since`, so the orchestrator sees which agent on which model is spending.
+The one `key` block reports the ceiling they share — this client's single
+key's token budget and what the whole fleet has spent of it — because every
+session draws on the same key, so stopping one agent frees budget for the
+others.
+
+The gateway separates the sessions by the id each request carries, needing no
+recording, and the orchestrator maps a session to the agent it launched by that
+id. It is a readout: this gateway can refuse a whole key but not one session,
+so the orchestrator does the stopping. For subscription fullness rather than
+token counts, use `usage`.
 
 ## The server switch
 
@@ -104,7 +123,7 @@ the id, from `chats`.
 ## Verified live
 
 Checked live on 2026-10-22 against a throwaway gateway: Claude Code 2.1.308
-(the installed file, its model API a stub) listed the nine tools as
+(the installed file, its model API a stub) listed the tools then shipping as
 `mcp__claudication__*` and called `list_models` through the gateway, and
 `claude mcp list` showed it connected, and refused a wrong key with the 401;
 crush (v0.97.2) listed them as `mcp_claudication_*` and called the same tool.
