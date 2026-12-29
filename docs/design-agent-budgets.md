@@ -16,9 +16,11 @@ Two things an orchestrator agent wants from the gateway:
    into token usage per model, so the orchestrator (or an agent itself) can
    switch a model name to a lighter model and see the pressure ease.
 
-An orchestrator now manages not only **subagents** (same session as the main
-thread, told apart by surface) but **peer agents it summons** — separate
-sessions, possibly separate keys. That is what makes attribution the hard part.
+An orchestrator manages a **fleet of agents it summons** — on `dev-agent`
+today, separate Claude Code sessions under one key on one box; sometimes peers
+on other machines with their own keys. Attribution across that fleet is the
+work: same key and box is easy, since the gateway already separates sessions;
+separate keys and boxes are the hard part.
 
 ## What the gateway already has
 
@@ -53,109 +55,79 @@ The gateway is the **ledger and the gate**; the orchestrator is the
 
 ## Build this first: same machine, one key
 
-The owner's chosen first case: an orchestrator and the subagents it launches
-are **one Claude Code instance — one key, one session** (`dev-agent` today).
-No cross-machine correlation, no run id, no header injection; everything comes
-from data the gateway already has.
+Settled by the `dev-agent` inspection (2026-12-29): the orchestrator does
+**not** run its managed agents as in-session Task subagents — it runs a **fleet
+of separate Claude Code sessions** under one key (55 session transcripts in six
+hours, each its own id, launched and listed with `claude agents`). Two
+consequences, both good:
 
-**Telling subagents apart.** Claude Code sends the main thread's requests and
-each subagent's under **one** `X-Claude-Code-Session-Id`, so the session id
-groups the whole instance but does not separate the subagents. The gateway
-already separates them for the chats page: `chats.go` clusters a session's
-requests into **threads by their first message** (the root each turn resends)
-and names every thread beside the main one a subagent (`besideMain`,
-`groupThreads`). The read tool reuses exactly that.
+- **The orchestrator stays active while they run**, so it genuinely can poll
+  the gateway between its own steps and follow them live. A blocking Task
+  subagent would suspend the orchestrator until it returned — it could not
+  follow that.
+- **Each managed agent is a session** — its own `X-Claude-Code-Session-Id`,
+  which Claude Code sends on every model request and the gateway stores as
+  `ConversationID`. So the gateway separates the agents **with no capture**,
+  and the orchestrator, which knows the session ids it launched (and their
+  titles — Claude Code names its chats), maps a gateway session to its own
+  agent **by id**, directly. No fingerprint, no recording.
 
-**This needs capture (recording) on for the client.** The clustering reads the
-**captured** request body — `besideMain` skips any event without a recording —
-and the marker Claude Code sends (`cc_is_subagent` in its billing header) is
-**not stored** on a usage row. So without capture the gateway cannot tell one
-subagent from another, nor even subagent from main. In-memory capture (no disk
-retention) is enough, since it still records recent requests; the
-orchestrator's client turns capture on and the readout works on its live
-session.
+So the unit is the **session = the agent**, and the key is the whole fleet.
 
-- *Cheap half-step if full capture is unwanted:* store `cc_is_subagent` as a
-  usage column — it is in a header the relay sees on **every** request, not
-  only captured ones. That buys **main vs subagents in aggregate** without
-  capture; individual subagents still need the first-message clustering.
+**The read tool.** For the calling client's key, each active session (agent):
+tokens since a moment (`since`) by kind (input / output / cache / reasoning)
+and **by model**, its context size (`store.ContextOf`), last activity, and
+whether it has a request open now; plus the key total and the key's limits and
+token budget (what `status` returns). A query over `UsageEvent` grouped by
+`(ConversationID, Model)` for the key — the `chats` tool already groups by
+session, so this is `chats` with usage summed per session. Near-real-time; the
+orchestrator polls between steps. Call it `agents` (or a `by_session` mode of
+`usage`), taking an optional `since` and an optional `chat_id` to ask about
+one.
 
-**The read tool.** For the client's current session: tokens **per thread**
-(main, and each subagent as `chats.go` names them) and **per model**, since a
-moment (`since`) — `besideMain` / `groupThreads` for the split, the usage rows
-for the tokens, `ContextOf` for context growth. Near-real-time; the
-orchestrator polls it between steps.
+**A per-agent gate is possible here.** Because a session is distinguishable
+from the header alone (no capture), the gateway can enforce a **per-session
+budget**: over its slice, the next request carrying that `ConversationID` is
+refused — the same refusal as the key budget (`gateway/budget.go`), scoped to
+one agent. Real per-agent enforcement, not only advice; the per-key budget
+stays the fleet ceiling, and the orchestrator can also stop a session itself
+with `claude agents`. Budgets registered by the orchestrator over MCP, keyed by
+session id.
 
-**The gate stays per key.** These subagents share one key, so the existing
-token-budget refusal (`gateway/budget.go`) stops the **whole instance**, not
-one subagent. So per-subagent is **advisory**: the gateway is the live ledger,
-and the orchestrator — which owns its subagents directly — does the stopping
-and summoning. A per-instance token or window budget is still a useful ceiling
-on the run as a whole.
-
-### Stage 1, concretely
-
-**Tool.** A read tool — `subagents` (or a `by_subagent` mode of `usage`) —
-returning, for one session of the calling client:
-
-- each **thread**: its name as `chats.go` gives it (main, or `subagent 1`,
-  `subagent 2`…), whether it is the main thread, tokens since `since` by kind
-  (input / output / cache / reasoning) and **by model**, its context size
-  (`store.ContextOf`), and whether it has a request open now;
-- the **session total** and the client's key limits and token budget (what
-  `status` already returns), so the orchestrator sees each subagent against the
-  one ceiling they share.
-
-Inputs mirror `usage`: `since` (RFC 3339), plus an optional `chat_id`.
-
-**Which session.** An MCP call carries no session id for Claude Code — the
-gateway ties a call to a chat only for Codex (`chats.go`). So the tool defaults
-to the client's **most recently active** session and takes `chat_id` (from the
-`chats` tool) to be explicit; the orchestrator, being the main thread, reads
-its own session from `chats` and passes it. A client with several live sessions
-must pass `chat_id`.
-
-**Mapping a thread to *your* subagent.** The gateway names threads by the order
-they began (`subagent 1`, `subagent 2`), not by role — so "subagent 2 is heavy"
-does not by itself tell the orchestrator which of its agents that is. The one
-signal that distinguishes them is the thread's **first message**, which the
-orchestrator itself wrote. So the tool returns a short **fingerprint of each
-thread's first message** (its opening words, or a hash) — the orchestrator's
-own content, behind its own key — and the orchestrator matches it to the task
-it dispatched. That is the only same-machine map, since Claude Code gives a
-subagent no distinct id or header. If capture is already on this costs nothing
-extra.
-
-**Capture is required** for the per-subagent split (the owner's choice). With
-recording off the tool refuses with a clear message — turn on recording for
-this client, in-memory is enough, to see per-subagent usage — rather than
-guess. (The `cc_is_subagent` column from the half-step above would let it fall
-back to main-vs-subagents; not built now.)
-
-**Reuse, don't duplicate — and lift the splitter.** The split is `besideMain` →
-`groupThreads` → `readTurn`, today private to the `admin` package (the chats
-page). `store.ContextOf` is already low enough to share; `groupThreads` /
-`readTurn` / `turnCount` must move **down a layer** (beside `ContextOf`, or a
-small `internal/service` package) so the chats page and this tool use one
-splitter — `admin` and `agent` do not import each other (`go doc
-./internal/arch`), and the root hands the agent a capture reader as it already
-hands one to admin. One splitter, two callers.
-
-**Model cost, woven in (part 2).** Each thread's per-model tokens carry the
-cost reading beside them: for DeepSeek the exact spend, for a subscription the
+**Model cost, woven in (part 2).** Each agent's per-model tokens carry the cost
+reading beside them: for DeepSeek the exact spend, for a subscription the
 estimated window share (`keyshare.go`), each labelled for what it is — so the
-orchestrator sees *which subagent on which model* is eating the 7-day window
-and can tell that subagent to pick a lighter name.
+orchestrator sees *which agent on which model* is eating the 7-day window, and
+tells that agent to pick a lighter name or gates it.
 
-**Budget unit.** For the shared per-key ceiling, **tokens** (exact, immediate,
-already enforced by `gateway/budget.go`) read best; show the window share
-beside them as the "don't exhaust the plan" signal. A ceiling in share alone
-would lag — polled every few minutes — and estimate.
+**Budget unit.** For a per-agent or per-key ceiling, **tokens** (exact,
+immediate, already what `gateway/budget.go` counts) read best; show the window
+share beside them as the "don't exhaust the plan" signal. A ceiling in share
+alone would lag — polled every few minutes — and estimate.
 
-**The loop.** The orchestrator polls `subagents` between steps, sees a subagent
-past its intended slice of tokens or of the window, and — since the gate can
-only stop the whole key — **stops or reassigns that subagent itself**, through
-its own agent controls. The gateway informs; the orchestrator acts.
+**The loop.** The orchestrator polls `agents` between its own steps, sees an
+agent past its intended slice of tokens or of the window, and stops or
+reassigns it — through `claude agents`, or by letting the per-session gate
+refuse it. The gateway informs and can enforce; the orchestrator decides.
+
+### The finer level (optional, needs capture)
+
+If a managed agent *itself* launches in-session Task subagents, splitting those
+apart **within** its session is the harder case. Claude Code puts them under
+the one session id and marks each only with `cc_is_subagent` in a header that
+is not stored, so telling them apart needs the chats-page thread logic —
+`besideMain` → `groupThreads` → `readTurn` — run over **captured** content
+(in-memory capture is enough; `besideMain` skips any event without a
+recording). Threads are named by order (`subagent 1`, `subagent 2`), so mapping
+one to a role needs a **first-message fingerprint** the orchestrator matches to
+what it dispatched. Build this only if the fleet's agents nest subagents and
+the per-session view is not fine enough.
+
+The arch note, if it is built: lift `groupThreads` / `readTurn` / `turnCount`
+out of the `admin` package into a shared lower layer (beside `store.ContextOf`,
+which is already low enough) so the chats page and this tool share one splitter
+— `admin` and `agent` do not import each other (`go doc ./internal/arch`), and
+the root hands the agent a capture reader as it already hands one to admin.
 
 ## Later: spanning machines and keys
 
@@ -237,12 +209,14 @@ missing id just means that agent is billed to its key but not to the run.
 
 Inspected 2026-12-29. Every agent here is **Claude Code 2.1.358** pointed at
 the gateway (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` from
-`~/.config/claudication/claude-code.sh`); subagents are Claude Code's own
-parallel agents and **inherit that environment** — the orchestrator and its
-subagents share one key, one box. A cross-machine agent is a separate Claude
-Code instance on another box with its own key (its own claudication client).
-Nothing emits a correlation id today. Claude Code gives two supported ways to
-carry a run id to the gateway:
+`~/.config/claudication/claude-code.sh`). The managed agents are **separate
+Claude Code sessions** under one key on one box — handled per session in
+[*Build this first*](#build-this-first-same-machine-one-key); in-session Task
+subagents, when an agent spawns them, **inherit that environment**. A
+cross-machine agent is a separate instance on another box with its own key (its
+own claudication client). Nothing emits a correlation id today. To carry a run
+id *across instances* — the cross-machine case — Claude Code gives two
+supported ways:
 
 - **A minted run id as a custom header (primary).** `ANTHROPIC_CUSTOM_HEADERS`
   (Claude Code ≥ 2.1.227; `Name: Value`, newline-separated) is sent on every
@@ -260,29 +234,27 @@ carry a run id to the gateway:
   across instances still needs a shared root — the same reason the minted token
   exists.
 
-Two limits the inspection settled:
+One limit the inspection settled, and one thing it does **not** limit:
 
-- **No distinct header per concurrent subagent.** Subagents share the
-  instance's env and Claude Code has no per-subagent header or env override
-  (confirmed against the sub-agents and agent-view docs). So the custom header
-  identifies the **instance**, not the subagent. Per-subagent detail comes from
-  what the gateway already records — `Surface` (the sub-app) and
-  `ConversationID` — and `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` (≥ 2.1.273) adds
-  `x-claude-code-request-class` / `-compaction` hint headers worth capturing at
-  the gateway to see whether they separate subagent traffic.
-- **The hard gate is per key / instance / run, not per subagent.** All
-  subagents of one instance share its key, so a budget refusal stops the whole
-  instance, not one subagent. Per-subagent balancing is therefore **advisory**:
-  the gateway shows per-subagent spend, and the orchestrator — which owns its
-  subagents — does the stopping and summoning. The gateway's hard gate bites at
-  the run level, which is exactly the cross-machine, multi-key total the
+- **No distinct header per concurrent in-session subagent.** If an agent spawns
+  Task subagents, they share the instance's env and Claude Code has no
+  per-subagent header or env override (confirmed against the sub-agents and
+  agent-view docs). So a custom header identifies the **session / instance**,
+  not a subagent inside it — telling those apart is the capture-based finer
+  level above. `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` (≥ 2.1.273) adds
+  `x-claude-code-request-class` / `-compaction` hint headers worth capturing to
+  see whether they separate subagent traffic.
+- **Separate sessions need no header at all.** The gateway already tells them
+  apart by `ConversationID`, which is why the same-machine fleet is followable
+  and gateable **per agent** (*Build this first*), and why the run id is needed
+  only to join *different keys / boxes* into one total — the one thing the
   orchestrator cannot otherwise see.
 
 ## Proposed read tools
 
 The same-machine tool is in [*Build this first*](#build-this-first-same-machine-one-key)
-— per thread (subagent), per model, over one session. The cross-machine
-generalisation, once a run id spans instances:
+— the `agents` tool, per session (agent) and per model across the key. The
+cross-machine generalisation, once a run id spans instances:
 
 - `run_usage` (or a `run` argument on `usage`): for the run this call belongs
   to, tokens **per agent** since the run began, **per model**, each agent's
@@ -295,13 +267,14 @@ An orchestrator polls between steps and decides. No push needed.
 
 ## Proposed budget gate
 
-Same machine, one key: the gate is the existing per-key token budget — it
-stops the whole instance, so per-subagent balancing stays the orchestrator's
-(above). Across machines, once a run id spans instances: per-run (and
-optionally per-instance) budgets registered when the run opens; over the run
-total the next request on any of its keys is refused, naming the run and the
-overage — the same refusal as the key budget, filed in the request log the same
-way. The orchestrator sees it and reacts.
+Same machine, one key: a **per-session** budget keyed by `ConversationID`, plus
+the existing per-key budget as the fleet ceiling — over its slice an agent's
+next request is refused by session, the per-key refusal bites for the fleet
+(*Build this first*). Across machines, once a run id spans instances: per-run
+(and optionally per-instance) budgets registered when the run opens; over the
+run total the next request on any of its keys is refused, naming the run and
+the overage — the same refusal as the key budget, filed in the request log the
+same way. The orchestrator sees it and reacts.
 
 ## Part 2 inside this frame — model cost
 
@@ -331,37 +304,40 @@ way. The orchestrator sees it and reacts.
 
 ## A staged plan
 
-1. **Same machine, one key** (build first): a read tool that, for the client's
-   session, gives tokens **per thread** (main + each subagent) and **per
-   model** since a moment, reusing `besideMain` / `groupThreads`. Needs capture
-   on; optionally add a `cc_is_subagent` usage column for the no-capture
-   aggregate. Low risk — reuses existing code and data.
-2. Per-model cost readout, honest about subscription vs DeepSeek.
-3. A per-instance (per-key) run budget as a ceiling — the existing token-budget
-   refusal (`gateway/budget.go`), surfaced to the agent.
-4. **Later, spanning machines:** a minted run id carried as a header
+1. **Same machine, one key** (build first): the `agents` read tool — per
+   session (agent), tokens by model since a moment, context, open-now, plus the
+   key total and budget. A `(ConversationID, Model)` query; **no capture**. Low
+   risk — reuses `chats` grouping and the usage rows.
+2. Per-model cost beside each agent, honest about subscription vs DeepSeek.
+3. A per-session (and per-key) budget gate keyed by `ConversationID` — refuse
+   the next request on an over-budget agent (extends `gateway/budget.go`).
+4. If needed, the finer within-session subagent split (capture + the lifted
+   thread logic), only for agents that nest Task subagents.
+5. **Later, spanning machines:** a minted run id carried as a header
    (`ANTHROPIC_CUSTOM_HEADERS`) or a `traceparent`, recorded per usage row, so
    separate keys / boxes join one run; then a per-run gate.
-5. If wanted: per-model window-cost weighting so the subscription % responds to
+6. If wanted: per-model window-cost weighting so the subscription % responds to
    model choice — its own measurement task.
 
 ## Settled by the dev-agent inspection (2026-12-29)
 
-- **Everything is Claude Code through claudication; one key per instance;
-  subagents inherit the parent env.** So same-machine subagents share a key and
-  a session, and the gateway separates them only through captured content.
+- **The orchestrator runs a fleet of separate Claude Code sessions under one
+  key** — not in-session Task subagents — and stays active supervising them
+  (`claude agents`; 55 sessions in six hours). So each agent is a session the
+  gateway already separates by `ConversationID`, **with no capture**, and the
+  orchestrator can follow *and* gate them live. The key is the fleet boundary.
 - **Nothing emits a correlation id by default**, but Claude Code can send a
   `traceparent` (`CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`) or carry a minted id in
   `ANTHROPIC_CUSTOM_HEADERS` — both needed only for the later cross-machine
   case.
-- **Per-subagent is visibility, not a gate:** the key-budget refusal stops the
-  whole instance, so the orchestrator does the per-subagent stopping.
+- **Capture is needed only for the finer within-session subagent split**, not
+  for following the fleet of sessions.
 
 Left for the owner to decide, when we build:
 
-- **Capture on for the orchestrator's client?** It is the price of
-  per-individual-subagent attribution. In-memory-only (no disk retention) is
-  enough. If that is unwanted, the `cc_is_subagent` column gives main-vs-
-  subagents only.
-- **Run budget in tokens or in subscription-window share?** Tokens are exact
-  and immediate; share is estimated and polled every few minutes.
+- **Budget unit — tokens or subscription-window share?** Tokens are exact and
+  immediate; share is estimated and polled every few minutes. (Lean: tokens for
+  the per-agent / per-key ceiling, share shown beside it.)
+- **A gateway-side per-session gate now, or read-only first?** The readout
+  alone already lets the orchestrator stop an agent via `claude agents`; the
+  gateway gate is a stronger, separate step.
