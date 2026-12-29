@@ -271,13 +271,15 @@ func (a *Agent) serve(w http.ResponseWriter, r *http.Request) {
 
 // instructions are what a client may put before its model, so it knows what
 // the tools are for before it reads each one.
-const instructions = `These tools are about the client you are running in, as the claudication gateway serves it: its model names and what each serves, the models it may switch them to, its limits and usage, and its chats.
+const instructions = `These tools are about the client you are running in, as the claudication gateway serves it: its model names and what each serves, the models it may switch them to, its limits and usage, its chats, and — for an orchestrator — the sessions and runs of the agents it drives. "tools/list" is the full catalogue; this tells you where to start.
 
-Read first: "client" shows this client's model names and what each serves now; "list_models" what any of them may be switched to; "status" the gateway, this client's limits and usage.
+Read first: "client" shows this client's model names and what each serves now; "list_models" what any of them may be switched to; "status" the gateway, this client's limits and usage, and whether you may manage it.
 
 "usage" says how full the subscriptions behind the gateway are, when they reset, and how much of them this client spent. To keep an eye on a task's cost, note the time it starts, then call usage with since set to it and the thresholds you care about: spent_at for what you spent (5 for 5%), used_at for how full the subscription is (80 for 80%); its alerts say which are crossed.
 
-Changing the client (bind_model, add_model, remove_model, update_config) needs the operator to have turned on "Agent may manage this client" on the client's page; until then those tools say so.
+Running a fleet of agents: "agents" lists this key's sessions, each with its tokens by model, so you can watch one and — with set_session_budget — cap it. When your agents span other machines or keys, "open_run" mints a run token; give each agent that token as the header it names, then read the whole fleet across every key with "run_usage" and cap it with set_run_budget, close_run to end it. "name_chat" titles a chat and needs no manage switch.
+
+Changing the client (bind_model, add_model, remove_model, update_config) and setting budgets (set_session_budget, open_run, set_run_budget, close_run) need the operator to have turned on "Agent may manage this client" on the client's page; until then those tools say so. "status" reports whether it is on.
 
 A model name serves every chat of this client. To switch only the chat you are in, use the client's own model picker instead: /model in Claude Code and Codex, ctrl+l in crush, /models in opencode.`
 
