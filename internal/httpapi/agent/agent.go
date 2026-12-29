@@ -18,9 +18,9 @@
 //
 //	read    status, usage, list_models, client, chats, agents, name_chat —
 //	        always
-//	manage  bind_model, add_model, remove_model, update_config — only while
-//	        the client's "Agent may manage this client" switch is on
-//	        (agent_manage in schema.sql), off by default
+//	manage  bind_model, add_model, remove_model, update_config,
+//	        set_session_budget — only while the client's "Agent may manage this
+//	        client" switch is on (agent_manage in schema.sql), off by default
 //
 // Never anything else: not its limits, its key, its type, its enable switch,
 // not the accounts, other clients or the gateway's settings. Every manage
@@ -96,9 +96,12 @@ type Deps struct {
 	Store  Store
 	Models Models
 	// Install keeps the update links update_config makes.
-	Install  *install.Links
-	Budgets  *limits.Budgets
-	InFlight *limits.InFlight
+	Install *install.Links
+	Budgets *limits.Budgets
+	// SessionBudgets is the per-session ceilings the set_session_budget tool
+	// sets and the agents tool reports; the one the gateway enforces against.
+	SessionBudgets *limits.SessionBudgets
+	InFlight       *limits.InFlight
 	// Enabled is the gateway switch, which status reports.
 	Enabled *settings.Switch
 	// On is the MCP server's own switch (Setting): off, /mcp answers 404 to

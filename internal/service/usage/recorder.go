@@ -31,6 +31,14 @@ type Crediter interface {
 	Add(keyID string, tokens int64)
 }
 
+// SessionCrediter is told what a request cost for one of a key's sessions, so
+// a per-session budget's cached figure keeps up between refreshes. The call is
+// a no-op unless that session has a budget, so it is made for every recorded
+// request that names a conversation.
+type SessionCrediter interface {
+	Add(keyID, conversationID string, tokens int64)
+}
+
 // Recorder files requests and prunes what has aged out.
 type Recorder struct {
 	Store Store
@@ -43,7 +51,10 @@ type Recorder struct {
 	Classify func(provider string, status int, errText string) string
 	// Budgets is credited with each request's tokens; nil for none.
 	Budgets Crediter
-	Log     *slog.Logger
+	// Sessions is credited with each request's tokens under its conversation,
+	// for the per-session budgets; nil for none.
+	Sessions SessionCrediter
+	Log      *slog.Logger
 }
 
 // Enabled reports whether requests are recorded at all.
@@ -86,6 +97,11 @@ func (r *Recorder) Record(e store.UsageEvent, budget int64) int64 {
 	// other key there is nothing to keep up with.
 	if budget > 0 && e.KeyID != "" && r.Budgets != nil {
 		r.Budgets.Add(e.KeyID, e.Tokens())
+	}
+	// And the session tracker, which keeps a figure only for a session that has
+	// a budget, so this is a cheap no-op for the rest.
+	if e.KeyID != "" && e.ConversationID != "" && r.Sessions != nil {
+		r.Sessions.Add(e.KeyID, e.ConversationID, e.Tokens())
 	}
 	return id
 }

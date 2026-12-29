@@ -426,3 +426,42 @@ func (s *Store) OldestSpendAt(ctx context.Context, keyID string, since time.Time
 	}
 	return fromMS(at.Int64), true
 }
+
+// SessionSpend totals what one of a key's sessions has spent since a point in
+// time — KeySpend narrowed to one conversation, for the per-session budget
+// (internal/service/limits, SessionBudgets). The same four billed columns, so
+// a session's ceiling counts spending the way the key's does. Bounded by time
+// first (idx_usage_at), then the conversation, which a budget window keeps
+// cheap enough for the request path.
+func (s *Store) SessionSpend(ctx context.Context, keyID, conversationID string, since time.Time) (int64, error) {
+	if keyID == "" || conversationID == "" {
+		return 0, nil
+	}
+	var n int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(`+sqlTokens+`), 0)
+		   FROM usage_events WHERE `+sqlCounted+` AND at >= ? AND key_id = ? AND conversation_id = ?`,
+		ms(since), keyID, conversationID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("session spend: %w", err)
+	}
+	return n, nil
+}
+
+// OldestSessionSpendAt is OldestSpendAt for one of a key's sessions, so a
+// session's budget refusal can say when it starts freeing up.
+func (s *Store) OldestSessionSpendAt(ctx context.Context, keyID, conversationID string, since time.Time) (time.Time, bool) {
+	if keyID == "" || conversationID == "" {
+		return time.Time{}, false
+	}
+	var at sql.NullInt64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT MIN(at) FROM usage_events
+		  WHERE `+sqlCounted+` AND at >= ? AND key_id = ? AND conversation_id = ?
+		    AND `+sqlTokens+` > 0`,
+		ms(since), keyID, conversationID).Scan(&at)
+	if err != nil || !at.Valid {
+		return time.Time{}, false
+	}
+	return fromMS(at.Int64), true
+}

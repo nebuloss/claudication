@@ -34,6 +34,7 @@ is `go doc ./internal/mcp`, and the tools and their handlers
 | `bind_model` | manage | Binds one of its names to a model or target `list_models` offers; nothing else is accepted |
 | `add_model`, `remove_model` | manage | A name of its own for its picker, on a type that takes them; the type's own names stay |
 | `update_config` | manage | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
+| `set_session_budget` | manage | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
 
 The server also carries a short `instructions` block (`go doc
 ./internal/httpapi/agent`, `const instructions`) that a client may put before
@@ -68,9 +69,17 @@ others.
 
 The gateway separates the sessions by the id each request carries, needing no
 recording, and the orchestrator maps a session to the agent it launched by that
-id. It is a readout: this gateway can refuse a whole key but not one session,
-so the orchestrator does the stopping. For subscription fullness rather than
-token counts, use `usage`.
+id. For subscription fullness rather than token counts, use `usage`.
+
+**Budgeting one agent.** `set_session_budget` (manage tier) puts a token
+ceiling on one session by its id. Over it, that session's next request is
+refused with the same rate-limit error the key budget gives — a real per-agent
+gate, not only a readout, while the key's own budget still bounds the whole
+fleet. The window is the key budget's (24 hours), counted the same way (input +
+output + cache); `tokens` 0 clears it. The budget shows up beside the session
+in `agents` with what is left. Budgets are held in memory, so a restart clears
+them and the orchestrator sets them again — the key budget, the durable one, is
+unaffected. A session with no budget of its own is bounded only by the key's.
 
 ## The server switch
 

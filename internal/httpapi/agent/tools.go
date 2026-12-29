@@ -111,8 +111,9 @@ func (a *Agent) tools() []mcp.Tool {
 				"then; without it, the last week. With chat_id, only that one session. The shared ceiling is reported " +
 				"once under \"key\": this client's single key's token budget and what the whole fleet has spent of it in " +
 				"the budget window, since every session here draws on the same key — so stopping one agent frees budget " +
-				"for the others. open_now and the budget are the key's, not per session, and this gateway can refuse the " +
-				"whole key but not one session. For how full the provider subscriptions are, use usage. Changes nothing.",
+				"for the others. open_now and the key budget are the key's, not per session. A session given its own " +
+				"ceiling with set_session_budget shows that budget and what is left beside it, and the gateway enforces " +
+				"it. For how full the provider subscriptions are, use usage. Changes nothing.",
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -212,6 +213,26 @@ func (a *Agent) tools() []mcp.Tool {
   "additionalProperties": false
 }`),
 			Call: a.manage("update_config", a.updateConfig),
+		},
+		{
+			Name: "set_session_budget", Title: "Budget one session", Destructive: true,
+			Description: manageNeeded + "Sets a token budget on **one session** of this client — one chat, by its id from the " +
+				"agents or chats tool — so the gateway refuses that session's next request once it has spent that many " +
+				"tokens in the last " + limits.BudgetWindow.String() + ", with the same rate-limit error the key budget gives. For an orchestrator: a " +
+				"ceiling on one agent it manages, while the key's own budget still bounds the whole fleet. tokens is the " +
+				"budget; 0 clears it. Takes effect from the session's next request; a session already over it is refused " +
+				"at once. Budgets are held in memory and cleared if the gateway restarts, so set them again then. See the " +
+				"agents tool for each session's budget and what is left.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "chat_id": {"type": "string", "description": "The session to budget, by its id from the agents or chats tool. Optional only when the client says which chat this call comes from (Codex does; Claude Code does not)."},
+    "tokens": {"type": "integer", "minimum": 0, "description": "The session's token budget over the last 24 hours, counted like the key budget (input + output + cache). 0 clears it."}
+  },
+  "required": ["tokens"],
+  "additionalProperties": false
+}`),
+			Call: a.manage("set_session_budget", a.setSessionBudget),
 		},
 	}
 }
@@ -600,6 +621,10 @@ func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
 		Tokens   tokenKinds        `json:"tokens"`
 		Context  store.ChatContext `json:"context"`
 		ByModel  []modelSpend      `json:"by_model"`
+		// Budget is this session's own ceiling, when set_session_budget set one:
+		// token_budget, budget_hours, and (when readable) spent_in_window and
+		// left. Absent when the session has no budget of its own.
+		Budget map[string]any `json:"budget,omitempty"`
 	}
 
 	agents := []session{}
@@ -632,6 +657,17 @@ func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
 			e.Tokens.Cache += cache
 			e.Tokens.Reasoning += m.ReasoningTokens
 			e.Tokens.Total += total
+		}
+		// Its own budget, when one was set for it (set_session_budget) — the
+		// ceiling and, read from the same tracker the gateway enforces against,
+		// what is spent in the window and what is left.
+		if bud := a.d.SessionBudgets.Budget(c.ID, ch.ID); bud > 0 {
+			b := map[string]any{"token_budget": bud, "budget_hours": int(limits.BudgetWindow.Hours())}
+			if spent, err := a.d.SessionBudgets.SpentBy(ctx, c.ID, ch.ID); err == nil {
+				b["spent_in_window"] = spent
+				b["left"] = max(int64(0), bud-spent)
+			}
+			e.Budget = b
 		}
 		agents = append(agents, e)
 	}
@@ -967,4 +1003,46 @@ func (a *Agent) updateConfig(ctx context.Context, c store.Client, args json.RawM
 		"note": how + " It works once, until expires_at, carries no key and keeps the one on the machine. " +
 			"Restart the client, or start a new session, for it to read the new files.",
 	}, "", "", nil
+}
+
+func (a *Agent) setSessionBudget(ctx context.Context, c store.Client, args json.RawMessage) (any, string, string, error) {
+	var in struct {
+		ChatID string `json:"chat_id"`
+		Tokens *int64 `json:"tokens"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, "", "", err
+	}
+	if in.Tokens == nil {
+		return nil, "", "", &mcp.ParamsError{Message: "tokens is required: the session's budget for the last 24 hours, or 0 to clear it"}
+	}
+	if *in.Tokens < 0 {
+		return nil, "", "", &mcp.ParamsError{Message: "tokens cannot be negative"}
+	}
+	// The session by its id, or the one the call comes from when the client
+	// says which — Codex does, Claude Code does not, so it gives the id. The id
+	// is the client's own to choose; a budget is scoped to this key, so it bites
+	// only on this client's own requests under that id, even one not seen yet.
+	id := strings.TrimSpace(in.ChatID)
+	if id == "" {
+		if id = conversation(ctx); id == "" {
+			return nil, "", "", mcp.Refuse("this client does not say which chat a call comes from: give chat_id, from the agents or chats tool")
+		}
+	}
+	if *in.Tokens > 0 && !a.d.Config.Usage.Enabled() {
+		return nil, id, "", mcp.Refuse("this gateway keeps no request history, so it cannot measure a session's spend: a session budget needs recording on")
+	}
+	a.d.SessionBudgets.Set(c.ID, id, *in.Tokens)
+	if *in.Tokens == 0 {
+		return map[string]any{
+			"chat_id": id, "token_budget": 0,
+			"note": "Budget cleared; this session is bound only by the client's key budget.",
+		}, id, "", nil
+	}
+	return map[string]any{
+		"chat_id": id, "token_budget": *in.Tokens, "budget_hours": int(limits.BudgetWindow.Hours()),
+		"note": "This session's next request is refused once it has spent this budget in the last " + limits.BudgetWindow.String() +
+			", with a rate-limit error; the client's key budget still applies. The agents tool shows what is left. " +
+			"Budgets are held in memory and cleared if the gateway restarts.",
+	}, id, "", nil
 }

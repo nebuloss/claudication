@@ -32,24 +32,25 @@ import (
 // its limits and budget, and hands the request to the relay in whichever
 // dialect it arrived.
 type Gateway struct {
-	cfg         *config.Config
-	log         *slog.Logger
-	store       Store
-	keyLimiter  *limits.Limiter
-	anonLimiter *limits.Limiter
-	budgets     *limits.Budgets
-	inflight    *limits.InFlight
-	recorder    *usagesvc.Recorder
-	capture     *capture.Capture
-	running     *usagesvc.Running
-	pool        *pool.Pool
-	upstreams   map[string]Upstream
-	titles      *titles.Titler
-	trimmer     *memlimit.Trimmer
-	enabled     *settings.Switch
-	protocols   api.Registry
-	install     *install.Links
-	models      *modelsvc.Catalog
+	cfg            *config.Config
+	log            *slog.Logger
+	store          Store
+	keyLimiter     *limits.Limiter
+	anonLimiter    *limits.Limiter
+	budgets        *limits.Budgets
+	sessionBudgets *limits.SessionBudgets
+	inflight       *limits.InFlight
+	recorder       *usagesvc.Recorder
+	capture        *capture.Capture
+	running        *usagesvc.Running
+	pool           *pool.Pool
+	upstreams      map[string]Upstream
+	titles         *titles.Titler
+	trimmer        *memlimit.Trimmer
+	enabled        *settings.Switch
+	protocols      api.Registry
+	install        *install.Links
+	models         *modelsvc.Catalog
 }
 
 // Store is what the gateway reads and writes of the database on a request's
@@ -60,6 +61,7 @@ type Store interface {
 	Authenticate(ctx context.Context, plaintext string) (store.APIKey, error)
 	TouchKey(ctx context.Context, id string)
 	OldestSpendAt(ctx context.Context, keyID string, since time.Time) (time.Time, bool)
+	OldestSessionSpendAt(ctx context.Context, keyID, conversationID string, since time.Time) (time.Time, bool)
 	MarkConfigured(ctx context.Context, keyID string) error
 	SetClientBase(ctx context.Context, keyID, base string) error
 }
@@ -72,6 +74,9 @@ type Deps struct {
 	KeyLimiter  *limits.Limiter
 	AnonLimiter *limits.Limiter
 	Budgets     *limits.Budgets
+	// SessionBudgets holds the per-session ceilings an orchestrator sets
+	// through the agent tools; shared with the MCP server, which sets them.
+	SessionBudgets *limits.SessionBudgets
 	// InFlight counts each key's open requests, for the client's Limits page.
 	InFlight *limits.InFlight
 	Recorder *usagesvc.Recorder
@@ -118,7 +123,8 @@ type Upstream struct {
 func New(d Deps) *Gateway {
 	return &Gateway{
 		cfg: d.Config, log: d.Log, store: d.Store,
-		keyLimiter: d.KeyLimiter, anonLimiter: d.AnonLimiter, budgets: d.Budgets, inflight: d.InFlight,
+		keyLimiter: d.KeyLimiter, anonLimiter: d.AnonLimiter, budgets: d.Budgets,
+		sessionBudgets: d.SessionBudgets, inflight: d.InFlight,
 		recorder: d.Recorder, capture: d.Capture, running: d.Running, pool: d.Pool, upstreams: d.Upstreams, titles: d.Titles,
 		trimmer: d.Trimmer, enabled: d.Enabled, protocols: d.Protocols,
 		install: d.Install, models: d.Models,

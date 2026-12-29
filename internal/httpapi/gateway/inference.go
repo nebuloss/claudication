@@ -153,6 +153,13 @@ func (s *Gateway) inference(p api.Protocol, route string) http.HandlerFunc {
 		}
 		rec.Chat(conversation)
 
+		// A per-session budget an orchestrator set on this agent, now that the
+		// conversation it belongs to is known. The key's own budget was checked
+		// before the body was read; this one needs the chat id.
+		if !s.withinSessionBudget(w, r, p, key, conversation) {
+			return
+		}
+
 		// The request as it goes upstream: as it came, to an upstream that
 		// speaks the caller's dialect; translated, to one that does not.
 		up, known := s.upstreams[dest.Provider]

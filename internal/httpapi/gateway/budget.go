@@ -64,6 +64,50 @@ func (s *Gateway) withinBudget(w http.ResponseWriter, r *http.Request, p api.Err
 	return false
 }
 
+// withinSessionBudget answers whether one of a key's sessions may spend, and
+// writes the refusal when it may not. A session budget is an orchestrator's
+// ceiling on one of the agents it manages, set through the agent tools, beside
+// the key's own budget — which withinBudget has already cleared when this
+// runs. Returns true to carry on.
+//
+// The same shape as the key budget: a session may overshoot by one request,
+// a storage fault fails open, and the refusal is a rate_limit the client knows
+// how to back off on.
+func (s *Gateway) withinSessionBudget(w http.ResponseWriter, r *http.Request, p api.ErrorWriter, key store.APIKey, conversation string) bool {
+	if conversation == "" || !s.cfg.Usage.Enabled() {
+		return true
+	}
+	budget := s.sessionBudgets.Budget(key.ID, conversation)
+	if budget <= 0 {
+		return true // no per-session ceiling on this one
+	}
+	spent, err := s.sessionBudgets.SpentBy(r.Context(), key.ID, conversation)
+	if err != nil {
+		s.log.Error("could not read a session token budget; allowing the request",
+			"err", err, "api_key", key.Display(), "conversation", conversation,
+			"request_id", httpx.RequestID(r.Context()))
+		return true
+	}
+	if spent < budget {
+		return true
+	}
+
+	if at, ok := s.store.OldestSessionSpendAt(r.Context(), key.ID, conversation,
+		s.sessionBudgets.Now().Add(-limits.BudgetWindow)); ok {
+		if wait := time.Until(at.Add(limits.BudgetWindow)); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		}
+	}
+	s.log.Warn("session is over its token budget",
+		"api_key", key.Display(), "api_key_name", key.Name, "conversation", conversation,
+		"spent", spent, "budget", budget, "request_id", httpx.RequestID(r.Context()))
+
+	p.WriteError(w, http.StatusTooManyRequests, api.KindRateLimit,
+		fmt.Sprintf("this session has spent %d of its %d token budget for the last %s, set for it through the gateway's agent tools",
+			spent, budget, limits.BudgetWindow))
+	return false
+}
+
 // spareFor takes a request the gateway makes for a client — naming its chat
 // — against the client's limits, and says whether it may go: only when the
 // client has room to spare, so the gateway's request is never why the

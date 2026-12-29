@@ -1,13 +1,13 @@
 # Design: agent token budgets and load balancing
 
-**Status: proposal. Stage 1 has shipped** — the `agents` read tool, the
-same-machine per-session, per-model readout below
-([mcp.md](mcp.md#following-a-fleet-of-agents)). The rest — the per-session
-gate, and the cross-machine run id — is still design. This is a design note,
-not a record of how the gateway behaves; it is deliberately not in the operator
-index ([README.md](README.md)) so it is not mistaken for a built feature. Fold
-each part into the factual docs as it ships, and delete this once it is all
-built.
+**Status: proposal. Stages 1 and 2 have shipped** — the `agents` read tool and
+the per-session gate (`set_session_budget`), the same-machine per-session,
+per-model readout and ceiling below
+([mcp.md](mcp.md#following-a-fleet-of-agents)). What is left is design: the
+cross-machine run id. This is a design note, not a record of how the gateway
+behaves; it is deliberately not in the operator index ([README.md](README.md))
+so it is not mistaken for a built feature. Fold each part into the factual docs
+as it ships, and delete this once it is all built.
 
 ## The goal
 
@@ -271,10 +271,10 @@ An orchestrator polls between steps and decides. No push needed.
 
 ## Proposed budget gate
 
-Same machine, one key: a **per-session** budget keyed by `ConversationID`, plus
-the existing per-key budget as the fleet ceiling — over its slice an agent's
-next request is refused by session, the per-key refusal bites for the fleet
-(*Build this first*). Across machines, once a run id spans instances: per-run
+Same machine, one key — *shipped*: a **per-session** budget keyed by
+`ConversationID` (`set_session_budget`), plus the existing per-key budget as
+the fleet ceiling — over its slice an agent's next request is refused by
+session, the per-key refusal bites for the fleet (*Build this first*). Across machines, once a run id spans instances: per-run
 (and optionally per-instance) budgets registered when the run opens; over the
 run total the next request on any of its keys is refused, naming the run and
 the overage — the same refusal as the key budget, filed in the request log the
@@ -314,8 +314,10 @@ same way. The orchestrator sees it and reacts.
    capture**. Reuses `chats` grouping and the usage rows
    ([mcp.md](mcp.md#following-a-fleet-of-agents)).
 2. Per-model cost beside each agent, honest about subscription vs DeepSeek.
-3. A per-session (and per-key) budget gate keyed by `ConversationID` — refuse
-   the next request on an over-budget agent (extends `gateway/budget.go`).
+3. A per-session budget gate keyed by `ConversationID` — *shipped*:
+   `set_session_budget` registers an in-memory ceiling, and the gateway refuses
+   an over-budget session's next request, the key budget's refusal per session
+   (`gateway/budget.go` `withinSessionBudget`, `limits.SessionBudgets`).
 4. If needed, the finer within-session subagent split (capture + the lifted
    thread logic), only for agents that nest Task subagents.
 5. **Later, spanning machines:** a minted run id carried as a header

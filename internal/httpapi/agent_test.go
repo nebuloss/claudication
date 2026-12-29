@@ -123,7 +123,7 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 				t.Errorf("bind_model does not point at the per-chat pickers: %v", tool["description"])
 			}
 		}
-		if strings.Join(names, ",") != "status,usage,list_models,client,chats,agents,name_chat,bind_model,add_model,remove_model,update_config" {
+		if strings.Join(names, ",") != "status,usage,list_models,client,chats,agents,name_chat,bind_model,add_model,remove_model,update_config,set_session_budget" {
 			t.Errorf("tools: %v", names)
 		}
 		sc, text, isErr := cl.tool("client", `{}`)
@@ -586,6 +586,89 @@ func TestMCPAgents(t *testing.T) {
 	// A bad since is a params error.
 	if _, text, isErr := cl.tool("agents", `{"since":"yesterday"}`); !isErr || !strings.Contains(text, "RFC 3339") {
 		t.Errorf("bad since: %v %s", isErr, text)
+	}
+}
+
+// set_session_budget puts a ceiling on one session, gated by the manage
+// switch; the gateway then refuses that session's requests over it, not
+// another's, and the agents tool shows the budget and what is left.
+func TestMCPSessionBudget(t *testing.T) {
+	srv, st, url := mcpServer(t)
+	ctx := context.Background()
+	if err := srv.serving.Set(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	c, plain := newClient(t, st, "orch", "crush", nil)
+	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
+
+	// The manage switch gates it: off, it refuses and says so.
+	if _, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage") {
+		t.Fatalf("set_session_budget without the switch: %v %s", isErr, text)
+	}
+	if err := st.SetClientAgentManage(ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Spend 1200 on sess-x inside the window, before the budget is set so the
+	// first enforced request reads the spend fresh.
+	if _, err := st.RecordUsage(ctx, store.UsageEvent{
+		At: time.Now().Add(-time.Hour), KeyID: c.ID, KeyName: "orch",
+		Model: "claude-haiku-4-5", Path: "/v1/messages", Status: 200,
+		ConversationID: "sess-x", InputTokens: 1200,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sc, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":1000}`); isErr || sc["token_budget"].(float64) != 1000 {
+		t.Fatalf("set_session_budget: %v %s", sc, text)
+	}
+
+	body := `{"model":"small","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`
+	// Over its budget: refused 429 with a Retry-After, before any upstream.
+	resp, text := send(t, url+"/v1/messages", plain, "Charm Crush/0.9", body, map[string]string{"X-Session-Id": "sess-x"})
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("over-budget session: status %d, want 429: %s", resp.StatusCode, text)
+	}
+	if resp.Header.Get("Retry-After") == "" {
+		t.Error("no Retry-After on the session refusal")
+	}
+	// A different session of the same key has no budget of its own and is not
+	// refused for one.
+	if other, _ := send(t, url+"/v1/messages", plain, "Charm Crush/0.9", body, map[string]string{"X-Session-Id": "sess-y"}); other.StatusCode == http.StatusTooManyRequests {
+		t.Error("a session with no budget was refused")
+	}
+
+	// The agents tool shows sess-x's budget and that nothing is left.
+	sc, agText, isErr := cl.tool("agents", `{}`)
+	if isErr {
+		t.Fatalf("agents: %s", agText)
+	}
+	var sx map[string]any
+	for _, a := range sc["agents"].([]any) {
+		if m := a.(map[string]any); m["chat_id"] == "sess-x" {
+			sx = m
+		}
+	}
+	if sx == nil || sx["budget"] == nil {
+		t.Fatalf("agents did not show sess-x's budget: %v", sc["agents"])
+	}
+	if bud := sx["budget"].(map[string]any); bud["token_budget"].(float64) != 1000 || bud["left"].(float64) != 0 {
+		t.Errorf("sess-x budget readout: %v", bud)
+	}
+
+	// Clearing it lets sess-x through again (not 429 for its budget).
+	if _, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":0}`); isErr {
+		t.Fatalf("clear: %s", text)
+	}
+	if after, _ := send(t, url+"/v1/messages", plain, "Charm Crush/0.9", body, map[string]string{"X-Session-Id": "sess-x"}); after.StatusCode == http.StatusTooManyRequests {
+		t.Error("a cleared session budget still refused")
+	}
+
+	// tokens is required, and a negative budget is rejected.
+	if _, _, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x"}`); !isErr {
+		t.Error("set_session_budget without tokens was accepted")
+	}
+	if _, _, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":-5}`); !isErr {
+		t.Error("a negative budget was accepted")
 	}
 }
 
