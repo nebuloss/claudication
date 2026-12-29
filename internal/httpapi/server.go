@@ -87,6 +87,7 @@ type Server struct {
 	anonLimiter    *limits.Limiter
 	budgets        *limits.Budgets
 	sessionBudgets *limits.SessionBudgets
+	runs           *limits.Runs
 	// inflight counts each key's open requests: the gateway counts, the
 	// admin API reads.
 	inflight       *limits.InFlight
@@ -210,6 +211,7 @@ func New(cfg config.Config, log *slog.Logger, st *store.Store) (*Server, error) 
 		anonLimiter:    limits.NewLimiter(),
 		budgets:        limits.NewBudgets(st),
 		sessionBudgets: limits.NewSessionBudgets(st),
+		runs:           limits.NewRuns(st),
 		trustedProxies: trusted,
 		stopSweeper:    make(chan struct{}),
 		hub:            live.New(),
@@ -295,6 +297,7 @@ func (s *Server) buildServices(ctx context.Context) *titles.Titler {
 		},
 		Budgets:  s.budgets,
 		Sessions: s.sessionBudgets,
+		Runs:     s.runs,
 		Log:      log,
 	}
 	refresh := map[string]pool.RefreshFunc{}
@@ -474,7 +477,7 @@ func (s *Server) buildHandlers(titler *titles.Titler) {
 	s.models.Announce(s.hub)
 	s.gateway = gateway.New(gateway.Deps{
 		Config: cfg, Log: log, Store: st,
-		KeyLimiter: s.keyLimiter, AnonLimiter: s.anonLimiter, Budgets: s.budgets, SessionBudgets: s.sessionBudgets,
+		KeyLimiter: s.keyLimiter, AnonLimiter: s.anonLimiter, Budgets: s.budgets, SessionBudgets: s.sessionBudgets, Runs: s.runs,
 		Recorder: s.recorder, Capture: s.capture, Running: s.running, Pool: s.pool, Upstreams: s.upstreams(), Titles: titler,
 		Trimmer: s.trimmer, Enabled: s.serving, Protocols: s.protocols, InFlight: s.inflight,
 		Install: installs, Models: s.models,
@@ -497,7 +500,7 @@ func (s *Server) buildHandlers(titler *titles.Titler) {
 	// functions, since no surface imports another.
 	s.agent = agent.New(agent.Deps{
 		Config: cfg, Log: log, Store: st, Models: s.models, Install: installs,
-		Budgets: s.budgets, SessionBudgets: s.sessionBudgets, InFlight: s.inflight, Enabled: s.serving, On: s.mcp,
+		Budgets: s.budgets, SessionBudgets: s.sessionBudgets, Runs: s.runs, InFlight: s.inflight, Enabled: s.serving, On: s.mcp,
 		Record: func(e store.UsageEvent) { s.recorder.Record(e, 0) },
 		Guard:  s.gateway.Guard,
 		// A custom client's chat, read as each dialect reads an unknown
@@ -940,6 +943,7 @@ func (s *Server) Serve(ctx context.Context, h Handoff) error {
 	go s.anonLimiter.RunSweeper(s.stopSweeper, time.Minute, 10*time.Minute)
 	go s.budgets.RunSweeper(s.stopSweeper, 10*time.Minute, time.Hour)
 	go s.sessionBudgets.RunSweeper(s.stopSweeper, 10*time.Minute, time.Hour)
+	go s.runs.RunSweeper(s.stopSweeper, 10*time.Minute, time.Hour)
 	go s.recorder.RunPruner(s.stopSweeper, 24*time.Hour)
 	if s.recordings != nil {
 		go s.capture.RunPruner(s.stopSweeper, 10*time.Minute, s.cfg.Capture.Retention(), s.cfg.Capture.Budget())

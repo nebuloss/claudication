@@ -39,6 +39,13 @@ type SessionCrediter interface {
 	Add(keyID, conversationID string, tokens int64)
 }
 
+// RunCrediter is told what a request cost against the run it carried, so a
+// per-run budget's cached figure keeps up between refreshes. A no-op unless
+// that run is a live, tracked mint, so it is cheap for the rest.
+type RunCrediter interface {
+	Add(runID string, tokens int64)
+}
+
 // Recorder files requests and prunes what has aged out.
 type Recorder struct {
 	Store Store
@@ -54,7 +61,10 @@ type Recorder struct {
 	// Sessions is credited with each request's tokens under its conversation,
 	// for the per-session budgets; nil for none.
 	Sessions SessionCrediter
-	Log      *slog.Logger
+	// Runs is credited with each request's tokens under its run, for the
+	// per-run budgets; nil for none.
+	Runs RunCrediter
+	Log  *slog.Logger
 }
 
 // Enabled reports whether requests are recorded at all.
@@ -102,6 +112,11 @@ func (r *Recorder) Record(e store.UsageEvent, budget int64) int64 {
 	// a budget, so this is a cheap no-op for the rest.
 	if e.KeyID != "" && e.ConversationID != "" && r.Sessions != nil {
 		r.Sessions.Add(e.KeyID, e.ConversationID, e.Tokens())
+	}
+	// And the run tracker, likewise a no-op unless this request carried a run
+	// id that is a tracked mint.
+	if e.RunID != "" && r.Runs != nil {
+		r.Runs.Add(e.RunID, e.Tokens())
 	}
 	return id
 }

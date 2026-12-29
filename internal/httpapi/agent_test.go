@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"claudication/internal/api"
 	"claudication/internal/service/clients"
 	"claudication/internal/store"
 )
@@ -123,7 +124,7 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 				t.Errorf("bind_model does not point at the per-chat pickers: %v", tool["description"])
 			}
 		}
-		if strings.Join(names, ",") != "status,usage,list_models,client,chats,agents,name_chat,bind_model,add_model,remove_model,update_config,set_session_budget" {
+		if strings.Join(names, ",") != "status,usage,list_models,client,chats,agents,run_usage,name_chat,bind_model,add_model,remove_model,update_config,set_session_budget,open_run,set_run_budget,close_run" {
 			t.Errorf("tools: %v", names)
 		}
 		sc, text, isErr := cl.tool("client", `{}`)
@@ -669,6 +670,125 @@ func TestMCPSessionBudget(t *testing.T) {
 	}
 	if _, _, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":-5}`); !isErr {
 		t.Error("a negative budget was accepted")
+	}
+}
+
+// open_run mints a run a whole fleet carries across keys; the gateway sums and
+// gates it there, run_usage reads it, and close_run ends it — all at the manage
+// tier.
+func TestMCPRun(t *testing.T) {
+	srv, st, url := mcpServer(t)
+	ctx := context.Background()
+	if err := srv.serving.Set(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	orch, orchKey := newClient(t, st, "orch", "crush", nil)
+	peer, peerKey := newClient(t, st, "peer", "crush", nil)
+	oc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + orchKey}
+	pc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + peerKey}
+
+	// Manage gates open_run: off, it refuses and says so.
+	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage") {
+		t.Fatalf("open_run without the switch: %v %s", isErr, text)
+	}
+	if err := st.SetClientAgentManage(ctx, orch.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetClientAgentManage(ctx, peer.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open a run with a 1000-token budget; it returns a minted token.
+	sc, text, isErr := oc.tool("open_run", `{"tokens":1000}`)
+	if isErr || sc["token_budget"].(float64) != 1000 {
+		t.Fatalf("open_run: %v %s", sc, text)
+	}
+	token, _ := sc["run"].(string)
+	if !strings.HasPrefix(token, "run_") {
+		t.Fatalf("open_run returned no run token: %v", sc)
+	}
+
+	// The fleet spends 700 under the orchestrator's key and 500 under the peer's,
+	// both carrying the run, both in the window: 1200 over the 1000 budget.
+	spendRun := func(keyID, name, agent string, tokens int) {
+		if _, err := st.RecordUsage(ctx, store.UsageEvent{
+			At: time.Now().Add(-time.Hour), KeyID: keyID, KeyName: name,
+			Model: "claude-haiku-4-5", Path: "/v1/messages", Status: 200,
+			RunID: token, RunAgent: agent, InputTokens: tokens,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spendRun(orch.ID, "orch", "lead", 700)
+	spendRun(peer.ID, "peer", "worker", 500)
+
+	body := `{"model":"small","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`
+	// The peer's own request, carrying the run, is refused for the run's sake —
+	// a different key gated by a run it did not open. 429 with a Retry-After.
+	resp, rtext := send(t, url+"/v1/messages", peerKey, "Charm Crush/0.9", body, map[string]string{api.HeaderRun: token})
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("over-budget run: status %d, want 429: %s", resp.StatusCode, rtext)
+	}
+	if resp.Header.Get("Retry-After") == "" {
+		t.Error("no Retry-After on the run refusal")
+	}
+	// A request with no run, or an unknown token, is not gated for a run.
+	if r2, _ := send(t, url+"/v1/messages", peerKey, "Charm Crush/0.9", body, nil); r2.StatusCode == http.StatusTooManyRequests {
+		t.Error("a request with no run was refused for one")
+	}
+	if r3, _ := send(t, url+"/v1/messages", peerKey, "Charm Crush/0.9", body, map[string]string{api.HeaderRun: "run_forged"}); r3.StatusCode == http.StatusTooManyRequests {
+		t.Error("a request carrying a forged run token was gated by a run")
+	}
+	// A W3C traceparent groups but never gates: not a mint, so no budget bites.
+	tp := "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+	if r4, _ := send(t, url+"/v1/messages", peerKey, "Charm Crush/0.9", body, map[string]string{"traceparent": tp}); r4.StatusCode == http.StatusTooManyRequests {
+		t.Error("a traceparent request was gated, though a trace id is not a mint")
+	}
+
+	// The owner sees the whole run across both keys, with its budget spent out.
+	sc, text, isErr = oc.tool("run_usage", `{"run":"`+token+`"}`)
+	if isErr {
+		t.Fatalf("run_usage (owner): %s", text)
+	}
+	if sc["mine"] != true {
+		t.Errorf("owner run_usage mine = %v, want true", sc["mine"])
+	}
+	agents := map[string]bool{}
+	for _, a := range sc["agents"].([]any) {
+		agents[a.(map[string]any)["agent"].(string)] = true
+	}
+	if !agents["lead"] || !agents["worker"] {
+		t.Errorf("owner run_usage agents = %v, want lead and worker", agents)
+	}
+	if bud, ok := sc["budget"].(map[string]any); !ok || bud["token_budget"].(float64) != 1000 || bud["left"].(float64) != 0 {
+		t.Errorf("owner run_usage budget = %v", sc["budget"])
+	}
+
+	// A peer passing the token sees only its own part, and no budget.
+	sc, text, isErr = pc.tool("run_usage", `{"run":"`+token+`"}`)
+	if isErr {
+		t.Fatalf("run_usage (peer): %s", text)
+	}
+	if sc["mine"] != false || sc["budget"] != nil {
+		t.Errorf("peer run_usage mine/budget = %v / %v", sc["mine"], sc["budget"])
+	}
+	for _, a := range sc["agents"].([]any) {
+		if a.(map[string]any)["agent"] != "worker" {
+			t.Errorf("peer run_usage shows an agent not its own: %v", a)
+		}
+	}
+
+	// A peer cannot budget a run it did not open, even with its own manage on.
+	if _, ptext, isErr := pc.tool("set_run_budget", `{"run":"`+token+`","tokens":1}`); !isErr || !strings.Contains(ptext, "no open run of yours") {
+		t.Errorf("peer set_run_budget: %v %s", isErr, ptext)
+	}
+
+	// Closing the run stops the gate: the peer's request, same token, goes through.
+	if _, ctext, isErr := oc.tool("close_run", `{"run":"`+token+`"}`); isErr {
+		t.Fatalf("close_run: %s", ctext)
+	}
+	if r5, _ := send(t, url+"/v1/messages", peerKey, "Charm Crush/0.9", body, map[string]string{api.HeaderRun: token}); r5.StatusCode == http.StatusTooManyRequests {
+		t.Error("a closed run still gated a request")
 	}
 }
 

@@ -160,6 +160,16 @@ func (s *Gateway) inference(p api.Protocol, route string) http.HandlerFunc {
 			return
 		}
 
+		// The run this request belongs to, read from its headers like the
+		// conversation (a minted token, or a traceparent trace), and the agent
+		// label within it. Recorded on the row so a run's spend is summed across
+		// the keys and machines that carry it, and gated here when the run has a
+		// budget — the fleet ceiling the key and session budgets cannot reach.
+		runID, runAgent := s.runOf(r)
+		if !s.withinRunBudget(w, r, p, runID) {
+			return
+		}
+
 		// The request as it goes upstream: as it came, to an upstream that
 		// speaks the caller's dialect; translated, to one that does not.
 		up, known := s.upstreams[dest.Provider]
@@ -279,6 +289,11 @@ func (s *Gateway) inference(p api.Protocol, route string) http.HandlerFunc {
 		// edit the headers and they must not be the caller's own map.
 		r = r.Clone(ctx)
 		ex.Headers(r.Header)
+		// The gateway's own correlation headers never travel upstream: the
+		// dialect's Headers strips what the dialect knows, these are the
+		// gateway's, so they are stripped here whatever the dialect.
+		r.Header.Del(api.HeaderRun)
+		r.Header.Del(api.HeaderAgent)
 
 		// Peeked from the bytes actually going upstream, which for a
 		// translating protocol are not the ones that arrived. A dialect that
@@ -367,7 +382,8 @@ func (s *Gateway) inference(p api.Protocol, route string) http.HandlerFunc {
 				At: started, KeyID: key.ID, KeyName: key.Name,
 				AccountID: res.AccountID, AccountEmail: res.AccountEmail, Provider: res.Provider,
 				Model: model, VirtualModel: slot, Path: route, Status: 0, Streaming: streaming,
-				ConversationID: conversation, Client: client, Surface: surface, IP: ip,
+				ConversationID: conversation, RunID: runID, RunAgent: runAgent,
+				Client: client, Surface: surface, IP: ip,
 				Duration: elapsed, Error: res.Err.Error(), Naming: naming,
 			}, key.TokenBudget)
 			s.relayFailure(w, r, p, up, model, res.Err)
@@ -379,6 +395,8 @@ func (s *Gateway) inference(p api.Protocol, route string) http.HandlerFunc {
 			AccountID: res.AccountID, AccountEmail: res.AccountEmail, Provider: res.Provider,
 			Model: model, VirtualModel: slot, Path: route, Status: res.Status, Streaming: streaming,
 			ConversationID:   conversation,
+			RunID:            runID,
+			RunAgent:         runAgent,
 			Naming:           naming,
 			Client:           client,
 			Surface:          surface,

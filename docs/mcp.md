@@ -30,11 +30,15 @@ is `go doc ./internal/mcp`, and the tools and their handlers
 | `client` | read | Its type, API and mode, each name with its binding and what serves it now (or why nothing can), whether it takes names of its own |
 | `chats` | read | Its chats of the last week, most recent first: id, title, last activity |
 | `agents` | read | Its sessions of the last week, most recent first, each with tokens **by model** since a moment (`since`) and its context size — for an orchestrator, its managed agents ([below](#following-a-fleet-of-agents)); the shared per-key budget is reported once |
+| `run_usage` | read | A **run**'s spend (`open_run`), summed across every key and machine that carries its token, by agent and by model ([below](#spanning-machines-and-keys)); the whole run for the client that opened it, this key's own part for any other |
 | `name_chat` | read | Sets a chat's title, as an operator's rename does ([below](#name_chat)) — a write, but it needs no manage switch |
 | `bind_model` | manage | Binds one of its names to a model or target `list_models` offers; nothing else is accepted |
 | `add_model`, `remove_model` | manage | A name of its own for its picker, on a type that takes them; the type's own names stay |
 | `update_config` | manage | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
 | `set_session_budget` | manage | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
+| `open_run` | manage | Opens a **run** and mints its token — one budgeted group for a fleet that may span machines and keys ([below](#spanning-machines-and-keys)); returns the header to set on each agent. Optional `tokens` budget. Held in memory, cleared on restart |
+| `set_run_budget` | manage | Sets or clears (`tokens` 0) the budget on a run you opened, so the gateway refuses the run's next request on any of its keys over it |
+| `close_run` | manage | Forgets a run you opened: it stops grouping and gating new requests; the spend already recorded stays, and `run_usage` still reads it |
 
 The server also carries a short `instructions` block (`go doc
 ./internal/httpapi/agent`, `const instructions`) that a client may put before
@@ -80,6 +84,38 @@ output + cache); `tokens` 0 clears it. The budget shows up beside the session
 in `agents` with what is left. Budgets are held in memory, so a restart clears
 them and the orchestrator sets them again — the key budget, the durable one, is
 unaffected. A session with no budget of its own is bounded only by the key's.
+
+## Spanning machines and keys
+
+`agents` and `set_session_budget` reach only **one key's** sessions. When an
+orchestrator summons agents that run on other machines under their own keys, no
+key or session links them — so a **run** does. `open_run` (manage tier) mints
+an unguessable run token, owned by the client that opened it, with an optional
+budget. The orchestrator gives each agent it summons that token as the header
+`X-Claudication-Run` — in Claude Code, through `ANTHROPIC_CUSTOM_HEADERS` in
+the instance's env or settings, which its own subagents inherit — plus a
+distinct `X-Claudication-Agent` label. Every request carrying the token, under
+whatever key and from whatever machine, is one run.
+
+The gateway reads the token off each inference request, records the run and the
+agent on the usage row, and strips both headers before the request goes
+upstream. `run_usage` then reports the run's spend summed across all its keys,
+broken down by agent and by model — the whole run for the client that opened
+it, and only its own part for any other key that happens to pass the token.
+`set_run_budget` sets or clears the run's ceiling (over it, the run's next
+request on *any* of its keys is refused, the key budget's refusal across the
+fleet), and `close_run` ends it; the spend already recorded stays readable.
+Runs, like session budgets, are held in memory and cleared on restart.
+
+The token is minted, not chosen, for one reason: a client that holds it can
+spend against and be gated by the run, which is how a peer under its own key
+joins — so a guessable id would let one client poison or gate another's run.
+A request that carries a well-formed **W3C `traceparent`** but no minted token
+is grouped by its trace id for `run_usage` (and whatever telemetry already
+reads trace context), but never gated: a trace id is not a mint. A request that
+carries neither is billed to its key alone. Because propagation is not
+transitive, an agent joins a run only if whoever summoned it passed the token
+down; a missing token means that agent is on its key, outside the run.
 
 ## The server switch
 

@@ -41,6 +41,17 @@ import (
 // that accepts one is a way to fill someone's disk one request at a time.
 const maxIdentifier = 96
 
+// HeaderRun and HeaderAgent are the gateway-internal correlation headers an
+// orchestrator sets on the requests of the agents it summons — the run, and the
+// agent within it — so the gateway can group and budget a fleet that spans
+// machines and keys (internal/service/limits, Runs; internal/httpapi/gateway).
+// Not a dialect's: the gateway reads them off any inference request and strips
+// them before it travels upstream.
+const (
+	HeaderRun   = "X-Claudication-Run"
+	HeaderAgent = "X-Claudication-Agent"
+)
+
 // HeaderID returns the first of names the request carries, cleaned.
 //
 // Order is the caller's, and it matters: a dialect lists its most specific

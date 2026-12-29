@@ -1,13 +1,19 @@
 # Design: agent token budgets and load balancing
 
-**Status: proposal. Stages 1 and 2 have shipped** — the `agents` read tool and
-the per-session gate (`set_session_budget`), the same-machine per-session,
-per-model readout and ceiling below
-([mcp.md](mcp.md#following-a-fleet-of-agents)). What is left is design: the
-cross-machine run id. This is a design note, not a record of how the gateway
-behaves; it is deliberately not in the operator index ([README.md](README.md))
-so it is not mistaken for a built feature. Fold each part into the factual docs
-as it ships, and delete this once it is all built.
+**Status: stages 1, 2 and 5 have shipped** — the `agents` read tool and the
+per-session gate (`set_session_budget`), the same-machine per-session,
+per-model readout and ceiling ([mcp.md](mcp.md#following-a-fleet-of-agents));
+and the cross-machine run id — `open_run` / `set_run_budget` / `close_run` /
+`run_usage`, a minted token (or a W3C `traceparent`) read off each inference
+request, recorded per usage row, summed and gated across the keys that carry it
+([mcp.md](mcp.md#spanning-machines-and-keys)). What is left is the per-model
+cost reading honest about subscription vs DeepSeek (step 2), the finer
+within-session subagent split (step 4, capture-based, only if agents nest Task
+subagents), and the subscription-window cost weighting (step 6) — all optional.
+This is a design note, not a record of how the gateway behaves; it is
+deliberately not in the operator index ([README.md](README.md)) so it is not
+mistaken for a built feature. Fold each part into the factual docs as it ships,
+and delete this once it is all built.
 
 ## The goal
 
@@ -133,11 +139,13 @@ which is already low enough) so the chats page and this tool share one splitter
 — `admin` and `agent` do not import each other (`go doc ./internal/arch`), and
 the root hands the agent a capture reader as it already hands one to admin.
 
-## Later: spanning machines and keys
+## Spanning machines and keys — shipped
 
-Deferred by the owner; kept because the orchestrator sometimes summons peer
-agents on other machines with their own keys. Correlating *those* into one run
-is the harder problem below.
+Built as described below; the record of how it behaves is
+[mcp.md](mcp.md#spanning-machines-and-keys), and this section is the reasoning
+behind it. It matters because the orchestrator sometimes summons peer agents on
+other machines with their own keys, and correlating *those* into one run is the
+problem neither the key nor the session can solve.
 
 To budget "the orchestrator and everything it summoned," the gateway must group
 requests into a **run** (the whole tree from one root) and, within it, an
@@ -260,10 +268,12 @@ The same-machine tool is in [*Build this first*](#build-this-first-same-machine-
 — the `agents` tool, per session (agent) and per model across the key. The
 cross-machine generalisation, once a run id spans instances:
 
-- `run_usage` (or a `run` argument on `usage`): for the run this call belongs
-  to, tokens **per agent** since the run began, **per model**, each agent's
-  budget and what is left, and the run total against the run budget. A query
-  over `UsageEvent` grouped by `(run, agent, model)`; near-real-time.
+- `run_usage` — *shipped*: for a run named by its token, tokens **per agent**
+  (the `X-Claudication-Agent` label) **per model** since a moment, and the run
+  total against its budget with what is left. A query over `UsageEvent` grouped
+  by `(run_agent, model)` (`store.RunAgentModels`); near-real-time. The whole
+  run for the client that opened it, this key's own part for any other — a run
+  spans keys, and another key's traffic is not the caller's to read.
 - Keep per-provider subscription share and DeepSeek cost per model, surfaced
   per agent and per run.
 
@@ -274,11 +284,12 @@ An orchestrator polls between steps and decides. No push needed.
 Same machine, one key — *shipped*: a **per-session** budget keyed by
 `ConversationID` (`set_session_budget`), plus the existing per-key budget as
 the fleet ceiling — over its slice an agent's next request is refused by
-session, the per-key refusal bites for the fleet (*Build this first*). Across machines, once a run id spans instances: per-run
-(and optionally per-instance) budgets registered when the run opens; over the
-run total the next request on any of its keys is refused, naming the run and
-the overage — the same refusal as the key budget, filed in the request log the
-same way. The orchestrator sees it and reacts.
+session, the per-key refusal bites for the fleet (*Build this first*). Across machines —
+*shipped*: a per-run budget is registered when the run opens (`open_run`) or
+changed later (`set_run_budget`), and over the run total the next request on any
+of its keys is refused, the same rate-limit refusal as the key budget, filed in
+the request log the same way (`gateway/budget.go` `withinRunBudget`). The
+orchestrator sees it and reacts.
 
 ## Part 2 inside this frame — model cost
 
@@ -320,9 +331,12 @@ same way. The orchestrator sees it and reacts.
    (`gateway/budget.go` `withinSessionBudget`, `limits.SessionBudgets`).
 4. If needed, the finer within-session subagent split (capture + the lifted
    thread logic), only for agents that nest Task subagents.
-5. **Later, spanning machines:** a minted run id carried as a header
-   (`ANTHROPIC_CUSTOM_HEADERS`) or a `traceparent`, recorded per usage row, so
-   separate keys / boxes join one run; then a per-run gate.
+5. **Spanning machines** — *shipped*: a minted run id carried as a header
+   (`ANTHROPIC_CUSTOM_HEADERS`) or a `traceparent`, recorded per usage row
+   (`run_id`, `run_agent`), so separate keys / boxes join one run, with a
+   per-run gate across them (`limits.Runs`, `gateway/budget.go`
+   `withinRunBudget`; `open_run` / `set_run_budget` / `close_run` / `run_usage`;
+   [mcp.md](mcp.md#spanning-machines-and-keys)).
 6. If wanted: per-model window-cost weighting so the subscription % responds to
    model choice — its own measurement task.
 

@@ -39,6 +39,7 @@ type Gateway struct {
 	anonLimiter    *limits.Limiter
 	budgets        *limits.Budgets
 	sessionBudgets *limits.SessionBudgets
+	runs           *limits.Runs
 	inflight       *limits.InFlight
 	recorder       *usagesvc.Recorder
 	capture        *capture.Capture
@@ -62,6 +63,7 @@ type Store interface {
 	TouchKey(ctx context.Context, id string)
 	OldestSpendAt(ctx context.Context, keyID string, since time.Time) (time.Time, bool)
 	OldestSessionSpendAt(ctx context.Context, keyID, conversationID string, since time.Time) (time.Time, bool)
+	OldestRunSpendAt(ctx context.Context, runID string, since time.Time) (time.Time, bool)
 	MarkConfigured(ctx context.Context, keyID string) error
 	SetClientBase(ctx context.Context, keyID, base string) error
 }
@@ -77,6 +79,11 @@ type Deps struct {
 	// SessionBudgets holds the per-session ceilings an orchestrator sets
 	// through the agent tools; shared with the MCP server, which sets them.
 	SessionBudgets *limits.SessionBudgets
+	// Runs holds the open runs an orchestrator minted through the agent tools,
+	// and their budgets; shared with the MCP server, which mints them. A
+	// request carrying a run's token is gated against its budget across every
+	// key that carries it.
+	Runs *limits.Runs
 	// InFlight counts each key's open requests, for the client's Limits page.
 	InFlight *limits.InFlight
 	Recorder *usagesvc.Recorder
@@ -124,7 +131,7 @@ func New(d Deps) *Gateway {
 	return &Gateway{
 		cfg: d.Config, log: d.Log, store: d.Store,
 		keyLimiter: d.KeyLimiter, anonLimiter: d.AnonLimiter, budgets: d.Budgets,
-		sessionBudgets: d.SessionBudgets, inflight: d.InFlight,
+		sessionBudgets: d.SessionBudgets, runs: d.Runs, inflight: d.InFlight,
 		recorder: d.Recorder, capture: d.Capture, running: d.Running, pool: d.Pool, upstreams: d.Upstreams, titles: d.Titles,
 		trimmer: d.Trimmer, enabled: d.Enabled, protocols: d.Protocols,
 		install: d.Install, models: d.Models,

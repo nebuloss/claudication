@@ -347,6 +347,16 @@ CREATE TABLE usage_events (
     -- client is; it is what tells a headless chat, which Claude Code never
     -- names, from an interactive one not named yet.
     surface            TEXT    NOT NULL DEFAULT '',
+    -- A run and the agent within it: an orchestrator's correlation ids for a
+    -- fleet of agents that may span machines and keys, so a run's spend can be
+    -- summed and gated across the keys that carry it, which neither key nor
+    -- conversation_id can (internal/service/limits, Runs). Read off the
+    -- inference request -- X-Claudication-Run / -Agent, or a W3C traceparent --
+    -- never from the messages, like conversation_id. A run_id is kept only when
+    -- it is a live mint (unguessable, so a budget on it cannot be forged) or a
+    -- traceparent trace id for grouping; '' when the request carried neither.
+    run_id             TEXT    NOT NULL DEFAULT '',
+    run_agent          TEXT    NOT NULL DEFAULT '',
     -- Which machine. For a refused request the only identity there is; for a
     -- relayed one, where it ran. Only as true as trusted-proxies makes it.
     ip                 TEXT    NOT NULL DEFAULT '',

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"claudication/internal/api"
 	"claudication/internal/httpapi/httpx"
 	"claudication/internal/mcp"
 	"claudication/internal/service/clientconfig"
@@ -125,6 +126,28 @@ func (a *Agent) tools() []mcp.Tool {
 			Call: a.agents,
 		},
 		{
+			Name: "run_usage", Title: "A run's cost across its fleet", ReadOnly: true,
+			Description: "The spend of a run you opened with open_run, by its token — a fleet of agents an orchestrator " +
+				"summoned, which unlike this client's own sessions (agents) may span several machines and keys. It is " +
+				"summed across every key and machine whose requests carry the run's token: tokens broken down by agent " +
+				"(the X-Claudication-Agent label each was given) and by model, so you see which agent on which box is " +
+				"spending. With since (an RFC 3339 time, such as when the run began) the breakdown is counted from then; " +
+				"without it, the last week. When the run has a budget (open_run or set_run_budget), its ceiling, what the " +
+				"whole run has spent in the last " + limits.BudgetWindow.String() + " and what is left are reported too. " +
+				"You see the whole run only for a run you opened; for any other token you see only your own key's part of " +
+				"it. Changes nothing.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "run": {"type": "string", "description": "The run token from open_run."},
+    "since": {"type": "string", "format": "date-time", "description": "Count the run's tokens from this moment, e.g. when it began: 2026-12-14T09:30:00Z. Default: the last week."}
+  },
+  "required": ["run"],
+  "additionalProperties": false
+}`),
+			Call: a.runUsage,
+		},
+		{
 			Name: "name_chat", Title: "Name a chat",
 			Description: "Sets the title the gateway shows for one of this client's chats — in its admin UI's chat " +
 				"list and request log — as an administrator's rename does: it replaces the title the client gave " +
@@ -233,6 +256,59 @@ func (a *Agent) tools() []mcp.Tool {
   "additionalProperties": false
 }`),
 			Call: a.manage("set_session_budget", a.setSessionBudget),
+		},
+		{
+			Name: "open_run", Title: "Open a run", Destructive: true,
+			Description: manageNeeded + "Opens a **run**: one budgeted group for a whole fleet of agents you are about to " +
+				"summon, including peers on other machines under their own keys — which neither the key budget nor a " +
+				"session budget can span. Returns an unguessable run token. Give each agent you summon that token as the " +
+				"header " + api.HeaderRun + " (in Claude Code, ANTHROPIC_CUSTOM_HEADERS set in its env or settings before " +
+				"launch, inherited by its subagents) and a distinct " + api.HeaderAgent + " label; every instance carrying " +
+				"the same token is one run, and the gateway sums — and, with a budget, gates — their combined spend across " +
+				"all of them. tokens is an optional budget for the whole run over the last " + limits.BudgetWindow.String() +
+				" (0 or omitted opens it ungated; set or change it later with set_run_budget). Held in memory and cleared " +
+				"if the gateway restarts; close it with close_run when the run ends, and read it with run_usage.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "tokens": {"type": "integer", "minimum": 0, "description": "An optional token budget for the whole run over the last 24 hours, counted like the key budget (input + output + cache). 0 or omitted opens it ungated."}
+  },
+  "additionalProperties": false
+}`),
+			Call: a.manage("open_run", a.openRun),
+		},
+		{
+			Name: "set_run_budget", Title: "Budget a run", Destructive: true,
+			Description: manageNeeded + "Sets or changes the token budget on a run you opened (open_run), by its token, so " +
+				"the gateway refuses the run's next request — on any of the keys that carry it — once the run has spent " +
+				"that many tokens in the last " + limits.BudgetWindow.String() + ", with the same rate-limit error the key " +
+				"budget gives. tokens is the budget; 0 clears it (the run stays open and still groups). Only a run you " +
+				"opened. See run_usage for what the run has spent.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "run": {"type": "string", "description": "The run token from open_run."},
+    "tokens": {"type": "integer", "minimum": 0, "description": "The run's token budget over the last 24 hours, counted like the key budget. 0 clears it."}
+  },
+  "required": ["run", "tokens"],
+  "additionalProperties": false
+}`),
+			Call: a.manage("set_run_budget", a.setRunBudget),
+		},
+		{
+			Name: "close_run", Title: "Close a run", Destructive: true,
+			Description: manageNeeded + "Closes a run you opened (open_run), by its token: its budget stops being enforced " +
+				"and later requests carrying the token are no longer grouped into it. The spend already recorded stays, so " +
+				"run_usage still reads it. Only a run you opened.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "run": {"type": "string", "description": "The run token from open_run."}
+  },
+  "required": ["run"],
+  "additionalProperties": false
+}`),
+			Call: a.manage("close_run", a.closeRun),
 		},
 	}
 }
@@ -1045,4 +1121,207 @@ func (a *Agent) setSessionBudget(ctx context.Context, c store.Client, args json.
 			", with a rate-limit error; the client's key budget still applies. The agents tool shows what is left. " +
 			"Budgets are held in memory and cleared if the gateway restarts.",
 	}, id, "", nil
+}
+
+// openRun mints a run and returns its token and how to carry it. The run is
+// owned by this client's key, which is what lets only this client read the
+// whole run or change its budget; any key may join it by carrying the token.
+func (a *Agent) openRun(ctx context.Context, c store.Client, args json.RawMessage) (any, string, string, error) {
+	var in struct {
+		Tokens int64 `json:"tokens"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, "", "", err
+	}
+	if in.Tokens < 0 {
+		return nil, "", "", &mcp.ParamsError{Message: "tokens cannot be negative"}
+	}
+	if in.Tokens > 0 && !a.d.Config.Usage.Enabled() {
+		return nil, "", "", mcp.Refuse("this gateway keeps no request history, so it cannot measure a run's spend: a run budget needs recording on")
+	}
+	token := a.d.Runs.Open(c.ID, in.Tokens)
+	out := map[string]any{
+		"run":          token,
+		"run_header":   api.HeaderRun,
+		"agent_header": api.HeaderAgent,
+		"note": "Set the header " + api.HeaderRun + ": " + token + " on every agent you summon into this run (in Claude " +
+			"Code, ANTHROPIC_CUSTOM_HEADERS in its env or settings before launch), with a distinct " + api.HeaderAgent +
+			" label each. The gateway sums their combined spend across all keys and machines; read it with run_usage, and " +
+			"close the run with close_run when it ends.",
+	}
+	if in.Tokens > 0 {
+		out["token_budget"] = in.Tokens
+		out["budget_hours"] = int(limits.BudgetWindow.Hours())
+	}
+	// No name on the audit row: the token is a capability, not for the log.
+	return out, "", "", nil
+}
+
+// setRunBudget sets or clears the budget on a run this client opened.
+func (a *Agent) setRunBudget(ctx context.Context, c store.Client, args json.RawMessage) (any, string, string, error) {
+	var in struct {
+		Run    string `json:"run"`
+		Tokens *int64 `json:"tokens"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, "", "", err
+	}
+	if in.Tokens == nil {
+		return nil, "", "", &mcp.ParamsError{Message: "tokens is required: the run's budget for the last 24 hours, or 0 to clear it"}
+	}
+	if *in.Tokens < 0 {
+		return nil, "", "", &mcp.ParamsError{Message: "tokens cannot be negative"}
+	}
+	run := strings.TrimSpace(in.Run)
+	// Only the run's owner may budget it: the token alone lets a peer join a
+	// run, not change what it spends against.
+	if owner, ok := a.d.Runs.Owner(run); !ok || owner != c.ID {
+		return nil, "", "", mcp.Refuse("no open run of yours with that token: open one with open_run, or it has been closed")
+	}
+	if *in.Tokens > 0 && !a.d.Config.Usage.Enabled() {
+		return nil, "", "", mcp.Refuse("this gateway keeps no request history, so it cannot measure a run's spend: a run budget needs recording on")
+	}
+	a.d.Runs.SetBudget(run, *in.Tokens)
+	if *in.Tokens == 0 {
+		return map[string]any{"run": run, "token_budget": 0,
+			"note": "Budget cleared; this run still groups its agents but is not gated."}, "", "", nil
+	}
+	return map[string]any{
+		"run": run, "token_budget": *in.Tokens, "budget_hours": int(limits.BudgetWindow.Hours()),
+		"note": "The run's next request, on any of the keys that carry it, is refused once the run has spent this budget " +
+			"in the last " + limits.BudgetWindow.String() + ". See run_usage for what is left.",
+	}, "", "", nil
+}
+
+// closeRun forgets a run this client opened.
+func (a *Agent) closeRun(ctx context.Context, c store.Client, args json.RawMessage) (any, string, string, error) {
+	var in struct {
+		Run string `json:"run"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, "", "", err
+	}
+	run := strings.TrimSpace(in.Run)
+	if owner, ok := a.d.Runs.Owner(run); !ok || owner != c.ID {
+		return nil, "", "", mcp.Refuse("no open run of yours with that token")
+	}
+	a.d.Runs.Close(run)
+	return map[string]any{"run": run, "closed": true,
+		"note": "Later requests carrying this token are no longer grouped or gated; the spend already recorded is kept, " +
+			"and run_usage still reads it."}, "", "", nil
+}
+
+// runUsage reports a run's spend, broken down by agent and model. The whole run
+// for the client that opened it; for any other token, only this key's own part
+// of it, since a run spans keys and another's traffic is not this client's to
+// read.
+func (a *Agent) runUsage(ctx context.Context, args json.RawMessage) (any, error) {
+	c, err := a.self(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Run   string `json:"run"`
+		Since string `json:"since"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, err
+	}
+	run := strings.TrimSpace(in.Run)
+	if run == "" {
+		return nil, &mcp.ParamsError{Message: "run is required: the token from open_run"}
+	}
+	if !a.d.Config.Usage.Enabled() {
+		return nil, mcp.Refuse("this gateway keeps no request history, so it cannot report a run's usage")
+	}
+	since := time.Now().Add(-7 * 24 * time.Hour)
+	if in.Since != "" {
+		t, err := time.Parse(time.RFC3339, in.Since)
+		if err != nil {
+			return nil, &mcp.ParamsError{Message: "since must be an RFC 3339 time, e.g. 2026-12-14T09:30:00Z: " + err.Error()}
+		}
+		since = t
+	}
+	owner, known := a.d.Runs.Owner(run)
+	mine := known && owner == c.ID
+	scope := c.ID // only this key's part, unless this client owns the run
+	if mine {
+		scope = ""
+	}
+	rows, err := a.d.Store.RunAgentModels(ctx, run, scope, since)
+	if err != nil {
+		return nil, err
+	}
+
+	type tokenKinds struct {
+		Input     int64 `json:"input"`
+		Output    int64 `json:"output"`
+		Cache     int64 `json:"cache"`
+		Reasoning int64 `json:"reasoning"`
+		Total     int64 `json:"total"`
+	}
+	type modelSpend struct {
+		Model    string     `json:"model"`
+		Requests int64      `json:"requests"`
+		Errors   int64      `json:"errors"`
+		Tokens   tokenKinds `json:"tokens"`
+	}
+	type agentSpend struct {
+		Agent   string       `json:"agent"`
+		Tokens  tokenKinds   `json:"tokens"`
+		ByModel []modelSpend `json:"by_model"`
+	}
+	byAgent := map[string]*agentSpend{}
+	order := []string{}
+	for _, m := range rows {
+		ag := byAgent[m.Agent]
+		if ag == nil {
+			label := m.Agent
+			if label == "" {
+				label = "(unlabelled)"
+			}
+			ag = &agentSpend{Agent: label, ByModel: []modelSpend{}}
+			byAgent[m.Agent] = ag
+			order = append(order, m.Agent)
+		}
+		cache := m.CacheReadTokens + m.CacheWriteTokens
+		total := m.InputTokens + m.OutputTokens + cache
+		ag.ByModel = append(ag.ByModel, modelSpend{
+			Model: m.Model, Requests: m.Requests, Errors: m.Errors,
+			Tokens: tokenKinds{Input: m.InputTokens, Output: m.OutputTokens, Cache: cache,
+				Reasoning: m.ReasoningTokens, Total: total},
+		})
+		ag.Tokens.Input += m.InputTokens
+		ag.Tokens.Output += m.OutputTokens
+		ag.Tokens.Cache += cache
+		ag.Tokens.Reasoning += m.ReasoningTokens
+		ag.Tokens.Total += total
+	}
+	agents := []agentSpend{}
+	for _, k := range order {
+		agents = append(agents, *byAgent[k])
+	}
+
+	out := map[string]any{
+		"run":    run,
+		"mine":   mine,
+		"since":  since.UTC().Format(time.RFC3339),
+		"agents": agents,
+	}
+	if !mine {
+		out["note"] = "This run was not opened by this client, so this shows only this key's own part of it, and no budget."
+	}
+	// The run budget, for its owner alone — a run spans keys, and its ceiling is
+	// the owner's to see.
+	if mine {
+		if bud := a.d.Runs.Budget(run); bud > 0 {
+			b := map[string]any{"token_budget": bud, "budget_hours": int(limits.BudgetWindow.Hours())}
+			if spent, err := a.d.Runs.SpentBy(ctx, run); err == nil {
+				b["spent_in_window"] = spent
+				b["left"] = max(int64(0), bud-spent)
+			}
+			out["budget"] = b
+		}
+	}
+	return out, nil
 }

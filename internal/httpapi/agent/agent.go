@@ -16,11 +16,12 @@
 //
 // Two tiers:
 //
-//	read    status, usage, list_models, client, chats, agents, name_chat —
-//	        always
+//	read    status, usage, list_models, client, chats, agents, run_usage,
+//	        name_chat — always
 //	manage  bind_model, add_model, remove_model, update_config,
-//	        set_session_budget — only while the client's "Agent may manage this
-//	        client" switch is on (agent_manage in schema.sql), off by default
+//	        set_session_budget, open_run, set_run_budget, close_run — only while
+//	        the client's "Agent may manage this client" switch is on
+//	        (agent_manage in schema.sql), off by default
 //
 // Never anything else: not its limits, its key, its type, its enable switch,
 // not the accounts, other clients or the gateway's settings. Every manage
@@ -73,6 +74,7 @@ type Store interface {
 	KeyActivity(ctx context.Context, keyID string, periodSince, daySince time.Time) (int, int64, error)
 	ChatsIn(ctx context.Context, since time.Time, limit int, scope store.UsageScope) (store.ChatReport, error)
 	KeyChatModels(ctx context.Context, keyID string, since time.Time) ([]store.ChatModelTokens, error)
+	RunAgentModels(ctx context.Context, runID, keyID string, since time.Time) ([]store.RunAgentModel, error)
 	ChatOfKey(ctx context.Context, id, keyID string) (bool, error)
 	SetManualTitle(ctx context.Context, id, title string) (string, error)
 }
@@ -101,7 +103,11 @@ type Deps struct {
 	// SessionBudgets is the per-session ceilings the set_session_budget tool
 	// sets and the agents tool reports; the one the gateway enforces against.
 	SessionBudgets *limits.SessionBudgets
-	InFlight       *limits.InFlight
+	// Runs is the open runs the open_run / set_run_budget / close_run tools
+	// mint and budget and the run_usage tool reports; the one the gateway gates
+	// a run's requests against, across the keys that carry it.
+	Runs     *limits.Runs
+	InFlight *limits.InFlight
 	// Enabled is the gateway switch, which status reports.
 	Enabled *settings.Switch
 	// On is the MCP server's own switch (Setting): off, /mcp answers 404 to

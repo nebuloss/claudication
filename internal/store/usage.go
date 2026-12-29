@@ -42,7 +42,14 @@ type UsageEvent struct {
 	// Surface is how the client was run, where its User-Agent says: Claude
 	// Code's entrypoint, and the Agent SDK's client-app after a slash
 	// (clients.Surface). Empty for every other client.
-	Surface          string
+	Surface string
+	// RunID and RunAgent correlate a fleet of agents an orchestrator summoned
+	// across machines and keys: read off the request's headers
+	// (X-Claudication-Run / -Agent, or a W3C traceparent), never the messages,
+	// so a run's spend can be summed and gated across the keys that carry it
+	// (internal/service/limits, Runs). Empty when the request carried neither.
+	RunID            string
+	RunAgent         string
 	Status           int
 	Streaming        bool
 	InputTokens      int
@@ -177,13 +184,13 @@ func (s *Store) RecordUsage(ctx context.Context, e UsageEvent) (int64, error) {
 	}
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO usage_events (at, kind, key_id, account_id, provider, model, alias, path,
-		                           conversation_id, client, surface, ip, status, streaming,
+		                           conversation_id, client, surface, run_id, run_agent, ip, status, streaming,
 		                           input_tokens, output_tokens,
 		                           cache_read_tokens, cache_write_tokens, reasoning_tokens,
 		                           duration_ms, first_token_ms, error_code, error)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ms(e.At), e.kind(), e.KeyID, e.AccountID, e.Provider, e.Model, e.VirtualModel, e.Path,
-		e.ConversationID, e.Client, e.Surface, e.IP, e.Status, e.Streaming,
+		e.ConversationID, e.Client, e.Surface, e.RunID, e.RunAgent, e.IP, e.Status, e.Streaming,
 		e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens, e.ReasoningTokens,
 		e.Duration.Milliseconds(), e.FirstToken.Milliseconds(), e.ErrorCode, e.Error,
 	)
@@ -215,7 +222,7 @@ var usageEventColumns = `id, at, key_id, COALESCE(` + nameOf(nameKey, "usage_eve
 	conversation_id, client,
 	status, streaming, input_tokens, output_tokens,
 	cache_read_tokens, cache_write_tokens, duration_ms, first_token_ms, error,
-	error_code, kind, ip, alias, provider, reasoning_tokens, surface`
+	error_code, kind, ip, alias, provider, reasoning_tokens, surface, run_id, run_agent`
 
 // scanUsageEvent reads one row selected with usageEventColumns.
 func scanUsageEvent(sc scanner) (UsageEvent, error) {
@@ -226,7 +233,7 @@ func scanUsageEvent(sc scanner) (UsageEvent, error) {
 		&e.Model, &e.Path, &e.ConversationID, &e.Client, &e.Status, &e.Streaming,
 		&e.InputTokens, &e.OutputTokens, &e.CacheReadTokens, &e.CacheWriteTokens,
 		&durMS, &firstMS, &e.Error, &e.ErrorCode, &kind, &e.IP, &e.VirtualModel,
-		&e.Provider, &e.ReasoningTokens, &e.Surface); err != nil {
+		&e.Provider, &e.ReasoningTokens, &e.Surface, &e.RunID, &e.RunAgent); err != nil {
 		return UsageEvent{}, err
 	}
 	e.At = fromMS(at)
@@ -464,4 +471,106 @@ func (s *Store) OldestSessionSpendAt(ctx context.Context, keyID, conversationID 
 		return time.Time{}, false
 	}
 	return fromMS(at.Int64), true
+}
+
+// RunSpend totals what a run has spent since a point in time, across every key
+// and machine whose requests carry the run id — which is the point of a run,
+// to sum an orchestrator's whole fleet where neither one key (KeySpend) nor one
+// session (SessionSpend) can. The same billed columns, so a run's ceiling
+// counts spending the way the key's does. Bounded by time first (idx_usage_at),
+// then the run id, which a budget window keeps cheap enough for the request
+// path.
+func (s *Store) RunSpend(ctx context.Context, runID string, since time.Time) (int64, error) {
+	if runID == "" {
+		return 0, nil
+	}
+	var n int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(`+sqlTokens+`), 0)
+		   FROM usage_events WHERE `+sqlCounted+` AND at >= ? AND run_id = ?`,
+		ms(since), runID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("run spend: %w", err)
+	}
+	return n, nil
+}
+
+// OldestRunSpendAt is OldestSpendAt for a run, so a run budget's refusal can
+// say when it starts freeing up.
+func (s *Store) OldestRunSpendAt(ctx context.Context, runID string, since time.Time) (time.Time, bool) {
+	if runID == "" {
+		return time.Time{}, false
+	}
+	var at sql.NullInt64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT MIN(at) FROM usage_events
+		  WHERE `+sqlCounted+` AND at >= ? AND run_id = ?
+		    AND `+sqlTokens+` > 0`,
+		ms(since), runID).Scan(&at)
+	if err != nil || !at.Valid {
+		return time.Time{}, false
+	}
+	return fromMS(at.Int64), true
+}
+
+// RunAgentModel is one agent's use of one model within a run since a moment:
+// the row run_usage (internal/httpapi/agent) breaks a run down by. Agent is the
+// X-Claudication-Agent label the orchestrator gave the agent, empty when none
+// was sent. Reasoning is the part of output spent reasoning, counted in it too.
+type RunAgentModel struct {
+	Agent            string
+	Model            string
+	Requests         int64
+	Errors           int64
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	ReasoningTokens  int64
+}
+
+// RunAgentModels breaks a run down by (agent, model) since a point in time —
+// what run_usage reads to show an orchestrator which agent on which model is
+// spending across the run. An empty keyID sums every key the run spans, the run
+// owner's cross-key view; a key id narrows it to that one key's part of the
+// run, which is all a caller that does not own the run may see. Counted rows
+// only (relayed and the gateway's own titling), as every other breakdown.
+func (s *Store) RunAgentModels(ctx context.Context, runID, keyID string, since time.Time) ([]RunAgentModel, error) {
+	if runID == "" {
+		return nil, nil
+	}
+	where, args := ``, []any{ms(since), runID}
+	if keyID != "" {
+		where, args = ` AND key_id = ?`, append(args, keyID)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT run_agent,
+		        CASE WHEN model = '' THEN '(none)' ELSE model END,
+		        COUNT(*),
+		        COALESCE(SUM(`+sqlIsError+`), 0),
+		        COALESCE(SUM(input_tokens), 0),
+		        COALESCE(SUM(output_tokens), 0),
+		        COALESCE(SUM(cache_read_tokens), 0),
+		        COALESCE(SUM(cache_write_tokens), 0),
+		        COALESCE(SUM(reasoning_tokens), 0)
+		   FROM usage_events
+		  WHERE `+sqlCounted+` AND at >= ? AND run_id = ?`+where+`
+		  GROUP BY run_agent, model
+		  ORDER BY run_agent, SUM(`+sqlTokens+`) DESC`,
+		args...)
+	if err != nil {
+		return nil, fmt.Errorf("run agent models: %w", err)
+	}
+	defer rows.Close()
+	var out []RunAgentModel
+	for rows.Next() {
+		var m RunAgentModel
+		if err := rows.Scan(&m.Agent, &m.Model, &m.Requests, &m.Errors,
+			&m.InputTokens, &m.OutputTokens, &m.CacheReadTokens, &m.CacheWriteTokens,
+			&m.ReasoningTokens); err != nil {
+			return nil, fmt.Errorf("run agent models: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

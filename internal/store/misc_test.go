@@ -310,6 +310,77 @@ func TestKeySpendAndOldestSpend(t *testing.T) {
 	}
 }
 
+// A run sums the spend of every key that carries its id — the point of it, an
+// orchestrator's fleet being neither one key nor one session — and
+// RunAgentModels breaks that down by agent and model: across keys for the run's
+// owner, within one key for anyone else.
+func TestRunSpendAndAgentModels(t *testing.T) {
+	ctx := context.Background()
+	st := usageStore(t)
+	now := time.Now()
+	since := now.Add(-24 * time.Hour)
+
+	// Two keys on two boxes, one run: agent a on k1, agent b on k2.
+	record(t, st, UsageEvent{At: now.Add(-3 * time.Hour), KeyID: "k1", Status: 200,
+		RunID: "run_x", RunAgent: "a", Model: "claude-opus-5", InputTokens: 100, OutputTokens: 10})
+	record(t, st, UsageEvent{At: now.Add(-2 * time.Hour), KeyID: "k1", Status: 200,
+		RunID: "run_x", RunAgent: "a", Model: "claude-haiku-5", InputTokens: 5})
+	record(t, st, UsageEvent{At: now.Add(-1 * time.Hour), KeyID: "k2", Status: 200,
+		RunID: "run_x", RunAgent: "b", Model: "claude-opus-5", InputTokens: 50, CacheReadTokens: 3})
+	// A different run, inside the window; a run_x row outside it; and a refusal
+	// under the run that spent nothing — none of the three count toward run_x.
+	record(t, st, UsageEvent{At: now.Add(-1 * time.Hour), KeyID: "k1", Status: 200,
+		RunID: "run_other", Model: "claude-opus-5", InputTokens: 1000})
+	record(t, st, UsageEvent{At: now.Add(-48 * time.Hour), KeyID: "k1", Status: 200,
+		RunID: "run_x", RunAgent: "a", Model: "claude-opus-5", InputTokens: 9999})
+	record(t, st, UsageEvent{At: now.Add(-1 * time.Hour), KeyID: "k2", Status: 429, Rejected: true,
+		RunID: "run_x", RunAgent: "b", InputTokens: 500})
+
+	// 110 + 5 (k1) + 53 (k2) = 168, summed across both keys.
+	if spend, err := st.RunSpend(ctx, "run_x", since); err != nil || spend != 168 {
+		t.Errorf("RunSpend = %d, %v; want 168", spend, err)
+	}
+	if spend, _ := st.RunSpend(ctx, "run_other", since); spend != 1000 {
+		t.Errorf("RunSpend(run_other) = %d, want 1000", spend)
+	}
+	if spend, _ := st.RunSpend(ctx, "nope", since); spend != 0 {
+		t.Errorf("RunSpend(nope) = %d, want 0", spend)
+	}
+	oldest, ok := st.OldestRunSpendAt(ctx, "run_x", since)
+	if want := now.Add(-3 * time.Hour).Truncate(time.Millisecond).UTC(); !ok || !oldest.Equal(want) {
+		t.Errorf("OldestRunSpendAt = %v, %v; want %v", oldest, ok, want)
+	}
+
+	// Owner view: every key the run spans, one row per (agent, model).
+	all, err := st.RunAgentModels(ctx, "run_x", "", since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, m := range all {
+		got[m.Agent+"/"+m.Model] = m.InputTokens + m.OutputTokens + m.CacheReadTokens + m.CacheWriteTokens
+	}
+	for k, w := range map[string]int64{"a/claude-opus-5": 110, "a/claude-haiku-5": 5, "b/claude-opus-5": 53} {
+		if got[k] != w {
+			t.Errorf("RunAgentModels owner view[%s] = %d, want %d", k, got[k], w)
+		}
+	}
+	if len(all) != 3 {
+		t.Errorf("owner view = %d rows, want 3: %v", len(all), got)
+	}
+
+	// One key's part: only k1's agent, two models.
+	mine, _ := st.RunAgentModels(ctx, "run_x", "k1", since)
+	if len(mine) != 2 {
+		t.Fatalf("k1 part = %d rows, want 2", len(mine))
+	}
+	for _, m := range mine {
+		if m.Agent != "a" {
+			t.Errorf("k1 part has an agent not on k1: %q", m.Agent)
+		}
+	}
+}
+
 // The keys and accounts lists show per-row totals; a key doing nothing must be
 // visibly absent, and refused requests must not be charged to anyone.
 func TestKeyAndAccountUsage(t *testing.T) {
