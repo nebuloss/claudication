@@ -322,80 +322,12 @@ in your own copy to taste — 800k compacts rarely, 400k often.
 ## Agent tools (MCP)
 
 The gateway serves an MCP server at `<public url>/mcp`, on the relay's
-listener beside `/v1`: tools the agent inside a client calls about **that
-client** — what its names serve, what it may switch them to, its limits and
-usage, its chats. It speaks the Streamable HTTP transport (MCP 2025-11-25,
-2025-06-18 and 2025-03-26: JSON-RPC over POST, answered as plain JSON, no
-session, `GET` 405) and takes the client's own key exactly as `/v1` does —
-`Authorization: Bearer clc_…` or `x-api-key` — so a missing or wrong key is
-401, a switched-off client 403 and a switched-off gateway 404, and its calls
-count against the client's rate limit.
-
-| Tool | Tier | What it does |
-|---|---|---|
-| `status` | read | The gateway switch, this client's limits and what it used of them, its open requests, its share of each provider's 5-hour and 7-day windows |
-| `usage` | read | How full each provider's pooled subscription is in the 5-hour and 7-day windows, when each first resets, and this client's estimated part — in the window, and since a moment it names (`since`). With `used_at` or `spent_at` thresholds (`[80]`, `[5]`), `alerts` says in a sentence each one crossed. Per provider, never per account |
-| `list_models` | read | What its names may be bound to now — each model once, with its window, output cap, effort levels, and under `follow` the targets that serve it today — from the same rule as the page's menu |
-| `client` | read | Its type, API and mode, each name with its binding and what serves it now (or why nothing can), whether it takes names of its own |
-| `chats` | read | Its chats of the last week, most recent first: id, title, last activity |
-| `name_chat` | read | Sets a chat's title, as an operator's rename does (below) |
-| `bind_model` | manage | Binds one of its names to a model or target `list_models` offers; nothing else is accepted |
-| `add_model`, `remove_model` | manage | A name of its own for its picker, on a type that takes them; the type's own names stay |
-| `update_config` | manage | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
-
-`usage` is how an agent keeps an eye on what a task costs: it notes the time
-the task starts and calls `usage` with `since` set to it and the thresholds
-it cares about — `{"since": "2026-12-14T09:30:00Z", "spent_at": [5], "used_at":
-[80]}` — and is told "This client spent an estimated 5.2% of Claude's 7-day
-window since …, past 5%." or "Claude's 5-hour window is 81.0% used, past 80%;
-it resets in 1h12m." An MCP server cannot interrupt an agent, so the agent
-asks, between steps; to have it do so on its own, say so in the client's
-instructions (`CLAUDE.md`, `AGENTS.md`). The figures are the accounts' polled
-usage, every few minutes, and the client's part is the estimate its page
-shows: its share of the gateway's traffic on each account, so anything else
-using the same accounts counts as the gateway's clients.
-
-The whole server is switched in **Settings**: off, `/mcp` answers every
-client 404 (a JSON-RPC error saying where to turn it on), as a switched-off
-gateway does, whatever the client's own switch says; clients keep the server
-in their files, so turning it back on needs nothing reinstalled.
-
-The **manage** tools work only while the client's **Agent may manage this
-client** switch (its Settings card) is on, and it is off for every client
-until the operator turns it on. They are listed either way — a client keeps
-its tool list, and this server tells it nothing later — and refuse, saying
-who can turn the switch on. Nothing here reaches a client's limits, key, type
-or enable switch, the accounts, another client or the gateway's settings.
-Every manage call, allowed or refused, is logged at warn level and filed in
-the **request log** under the client, path `/mcp/<tool>`, with the name and
-model it touched in the model column. A change made is its own kind of row —
-*Forwarded: no, a change*, its own entry in that column's filter — and is in
-no chart, total or refusal count; a refused one is a refusal like any other
-(403 with the switch off, 400 otherwise).
-
-`update_config` writes the address the client's machine was set up with: the
-one the last install or update command it fetched carried, which the gateway
-records at that fetch. It never guesses one from the agent's request, which
-behind a TLS proxy or a path prefix can name an address the client cannot
-reach, and an update writing that would cut the client off. A client with no
-fetch recorded — every one set up before this release — is refused until an
-install or update command made on its page has been run once. Its commands
-are the agent's own: as many as it asks for, each once and for fifteen
-minutes, and none of them replaces the command waiting on the client's page.
-
-A name is the client's, for every chat it has, so the tools say so: to switch
-only the chat in hand the agent uses its client's own picker — `/model` in
-Claude Code and Codex, `ctrl+l` in crush, `/models` in opencode.
-
-`name_chat` stores the title as a manual one, so neither the gateway's titler
-nor the client's own naming request (Claude Code, crush and opencode name
-their chats) replaces it; it renames the chat in the gateway, not inside the
-client. Only a chat with requests from this client's key can be named. With
-no `chat_id` it names the chat the call comes from when the client says which:
-Codex puts its `sessionId` in each call's `_meta`; Claude Code, crush and
-opencode send nothing that ties an MCP call to a chat (measured: Claude Code
-2.1.308 sends its session header on model requests only), so their agent gives
-the id, from `chats`.
+listener beside `/v1`: tools a client's own agent calls about that client —
+its model names and what each serves, the models it may switch them to, its
+limits and usage, and its chats. What the tools are, their read and **manage**
+tiers, the **Agent may manage this client** switch the writing ones need, and
+how each call is logged are in [mcp.md](mcp.md). This section is only what each
+typed client writes to register the server.
 
 What each typed client's files write — every one under the name
 `claudication`, and each merge owning only that entry, so your other MCP
@@ -418,14 +350,6 @@ it with `claude mcp add --transport http claudication <url>/mcp --header
 the header. Claude Code 2.1.308 caches a 401 or 403 from a server as "needs
 authentication" and may skip it on later starts ("cached needs-auth"); after
 switching a client back on, reconnect it from `/mcp`.
-
-Checked live on 2026-10-22 against a throwaway gateway: Claude Code 2.1.308
-(the installed file, its model API a stub) listed the nine tools as
-`mcp__claudication__*` and called `list_models` through the gateway, and
-`claude mcp list` showed it connected, and refused a wrong key with the 401;
-crush (v0.97.2) listed them as `mcp_claudication_*` and called the same tool.
-The manage tier refused `update_config` with the switch off, and with it on
-handed back a command that, run, rewrote Claude Code's file keeping its key.
 
 ## Antigravity CLI
 

@@ -21,10 +21,10 @@ gateway's **MCP server** at `/mcp`: no dialect and no upstream, but tools a
 client's own agent calls about its client — what its names serve, the models
 it may switch them to, its limits, its chats, and, with the client's **Agent
 may manage this client** switch on, rebinding its names and making its update
-command. Every typed client's files register it. What it serves and what
-each client writes is in [clients.md](clients.md#agent-tools-mcp); the
-protocol is `go doc ./internal/mcp` and the tools `go doc
-./internal/httpapi/agent`.
+command. Every typed client's files register it. What it serves is in
+[mcp.md](mcp.md), and what each client writes to register it in
+[clients.md](clients.md#agent-tools-mcp); the protocol is `go doc
+./internal/mcp` and the tools `go doc ./internal/httpapi/agent`.
 
 Both are served while the **Gateway** switch in Settings is on, and neither
 is while it is off: one switch, because what an operator turns off when

@@ -49,7 +49,8 @@ client-facing APIs), `admin` (the admin API), `web` (the embedded UI, and
 the welcome page at the root of a relay-only listener) and `agent` (the MCP
 server at `/mcp` on the relay: a client's own agent's tools about its client,
 behind its key, the manage tools only while its "Agent may manage this
-client" switch is on; `go doc ./internal/httpapi/agent`, the wire in
+client" switch is on; [`docs/mcp.md`](docs/mcp.md) for the tools,
+`go doc ./internal/httpapi/agent` for the handlers, the wire in
 `internal/mcp`). They do not import one another; the root hands across what
 one needs from another — the gateway's key check in front of `/mcp`, for one.
 
