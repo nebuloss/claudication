@@ -93,6 +93,59 @@ and the orchestrator — which owns its subagents directly — does the stopping
 and summoning. A per-instance token or window budget is still a useful ceiling
 on the run as a whole.
 
+### Stage 1, concretely
+
+**Tool.** A read tool — `subagents` (or a `by_subagent` mode of `usage`) —
+returning, for one session of the calling client:
+
+- each **thread**: its name as `chats.go` gives it (main, or `subagent 1`,
+  `subagent 2`…), whether it is the main thread, tokens since `since` by kind
+  (input / output / cache / reasoning) and **by model**, its context size
+  (`store.ContextOf`), and whether it has a request open now;
+- the **session total** and the client's key limits and token budget (what
+  `status` already returns), so the orchestrator sees each subagent against the
+  one ceiling they share.
+
+Inputs mirror `usage`: `since` (RFC 3339), plus an optional `chat_id`.
+
+**Which session.** An MCP call carries no session id for Claude Code — the
+gateway ties a call to a chat only for Codex (`chats.go`). So the tool defaults
+to the client's **most recently active** session and takes `chat_id` (from the
+`chats` tool) to be explicit; the orchestrator, being the main thread, reads
+its own session from `chats` and passes it. A client with several live sessions
+must pass `chat_id`.
+
+**Capture is required** for the per-subagent split (the owner's choice). With
+recording off the tool refuses with a clear message — turn on recording for
+this client, in-memory is enough, to see per-subagent usage — rather than
+guess. (The `cc_is_subagent` column from the half-step above would let it fall
+back to main-vs-subagents; not built now.)
+
+**Reuse, don't duplicate — and lift the splitter.** The split is `besideMain` →
+`groupThreads` → `readTurn`, today private to the `admin` package (the chats
+page). `store.ContextOf` is already low enough to share; `groupThreads` /
+`readTurn` / `turnCount` must move **down a layer** (beside `ContextOf`, or a
+small `internal/service` package) so the chats page and this tool use one
+splitter — `admin` and `agent` do not import each other (`go doc
+./internal/arch`), and the root hands the agent a capture reader as it already
+hands one to admin. One splitter, two callers.
+
+**Model cost, woven in (part 2).** Each thread's per-model tokens carry the
+cost reading beside them: for DeepSeek the exact spend, for a subscription the
+estimated window share (`keyshare.go`), each labelled for what it is — so the
+orchestrator sees *which subagent on which model* is eating the 7-day window
+and can tell that subagent to pick a lighter name.
+
+**Budget unit.** For the shared per-key ceiling, **tokens** (exact, immediate,
+already enforced by `gateway/budget.go`) read best; show the window share
+beside them as the "don't exhaust the plan" signal. A ceiling in share alone
+would lag — polled every few minutes — and estimate.
+
+**The loop.** The orchestrator polls `subagents` between steps, sees a subagent
+past its intended slice of tokens or of the window, and — since the gate can
+only stop the whole key — **stops or reassigns that subagent itself**, through
+its own agent controls. The gateway informs; the orchestrator acts.
+
 ## Later: spanning machines and keys
 
 Deferred by the owner; kept because the orchestrator sometimes summons peer
