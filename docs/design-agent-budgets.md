@@ -115,6 +115,17 @@ to the client's **most recently active** session and takes `chat_id` (from the
 its own session from `chats` and passes it. A client with several live sessions
 must pass `chat_id`.
 
+**Mapping a thread to *your* subagent.** The gateway names threads by the order
+they began (`subagent 1`, `subagent 2`), not by role — so "subagent 2 is heavy"
+does not by itself tell the orchestrator which of its agents that is. The one
+signal that distinguishes them is the thread's **first message**, which the
+orchestrator itself wrote. So the tool returns a short **fingerprint of each
+thread's first message** (its opening words, or a hash) — the orchestrator's
+own content, behind its own key — and the orchestrator matches it to the task
+it dispatched. That is the only same-machine map, since Claude Code gives a
+subagent no distinct id or header. If capture is already on this costs nothing
+extra.
+
 **Capture is required** for the per-subagent split (the owner's choice). With
 recording off the tool refuses with a clear message — turn on recording for
 this client, in-memory is enough, to see per-subagent usage — rather than
