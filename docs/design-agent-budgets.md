@@ -55,36 +55,73 @@ The gateway is the **ledger and the gate**; the orchestrator is the
 
 To budget "the orchestrator and everything it summoned," the gateway must group
 requests into a **run** (the whole tree from one root) and, within it, an
-**agent** node (with a parent). Today it can group by key, by `ConversationID`,
-and by `Surface` — none of which links a summoned peer to its parent. So the
-run needs a correlation id that **originates at the root and propagates to
-every agent summoned, directly or transitively.** Three ways to get one:
+**agent** node. Today it can group by key, by `ConversationID`, and by
+`Surface` — none of which links a summoned peer to its parent, and a peer may
+run **on another machine under another key**, so neither key nor session is
+shared. The run needs a correlation id that rides on the requests the gateway
+actually sees.
 
-1. **Shared key + orchestrator-declared run (needs no framework support).**
-   Every agent in the run uses the orchestrator's key — so the existing
-   per-key budget already bounds the whole run. The orchestrator opens a run
-   and registers each agent it summons through a new MCP tool, getting back an
-   `agent_id`, and passes that id to the child out of band (in the child's
-   prompt or env). Each agent tags its requests with its `agent_id` (a header
-   the orchestrator injects into the child's gateway config, or an arg). The
-   gateway groups by `(run, agent)`.
-   *Works today; the orchestrator carries the bookkeeping.*
-2. **Propagated trace header (needs framework support).** A
-   `traceparent`-style id set at the root and inherited automatically by every
-   summoned agent's HTTP requests; the gateway groups by it and reads the
-   parent/child from it. *Cleanest and tree-structured — if the agent stack
-   actually propagates a correlation header to summoned agents. Most don't yet.*
-3. **A key per agent (coarse).** Each summoned agent gets its own key with its
-   own budget; the per-key budget and the share tool then work per agent
-   unchanged. *Reuses everything, but there is no single run total without
-   summing keys, minting a key per agent is heavy and currently an admin
-   action (not an agent power), and it does not express the tree.*
+**The gateway sees only the inference requests, not the agent-to-agent
+messages.** So whatever id correlates a run has to end up in a **header on the
+LLM request** (Anthropic / OpenAI / Gemini). That is the one seam the gateway
+can read.
 
-**Recommendation:** start with (1) — shared key, run and agents declared over
-MCP, `agent_id` carried in a header the orchestrator injects. It needs nothing
-from the agent framework and keeps the orchestrator in control. If the stack
-later propagates a native trace header, swap the injection for (2) without
-changing the ledger or the gate.
+### How agents correlate today (researched 2026-12-29)
+
+- **No id propagates reliably across a tree of agents yet.** A2A's `contextId`
+  groups tasks and messages into one session, but it is **server-generated per
+  hop** — a multi-broker A2A network has each broker mint its own, so it is not
+  preserved end to end — and an IETF context-management draft states plainly
+  that **propagation is not transitive by default** and correlation is easily
+  lost across hops.
+- **W3C Trace Context (`traceparent`) is the real standard for this.** Its
+  `trace-id` is meant to cross every service boundary unchanged, including the
+  call into the model provider, with the `parent-id` (span) giving the tree
+  edge — but HTTP clients have to forward it on every hop, async / broker hops
+  drop it unless re-injected, and agent frameworks do not yet reliably carry it
+  into LLM calls.
+- **Gateways already do exactly the header trick.** Bifrost, an LLM gateway,
+  maps A2A `contextId` to an `x-bf-session-id` header and `taskId` to an
+  `x-bf-agent-correlation-id` header on the agent's downstream LLM and MCP
+  calls, for observability. The same move gives claudication its run id.
+- **Trust the id as a label, not an authority.** Agent-context specs
+  (Amplitude's, the IETF draft) warn that a correlation id from an untrusted
+  sender must not be believed blindly. A request is still authenticated by its
+  key; the run id only *groups*. For a run **budget** to be enforceable it must
+  not be guessable or forgeable by another client — so the run id is minted,
+  not freely chosen (below).
+
+### The approach
+
+The run id lives in a **request header** the gateway reads off every inference
+call, so it works across machines and keys with no shared session:
+
+1. The orchestrator **opens a run** over MCP and gets back an unguessable
+   `run` token, with a budget for it. Minted, so one client cannot spend
+   against or read another's run.
+2. For each agent it summons — a local subagent, or a peer on another box with
+   its own key — it passes the `run` token and a per-agent label, and arranges
+   for that agent's gateway requests to carry them as headers
+   (`X-Claudication-Run`, `X-Claudication-Agent`). "Arranges" is the
+   orchestrator's job: inject them into the child's gateway config or env, the
+   same seam the install command already uses to seed a child's key.
+3. The gateway records the run and agent on each `UsageEvent` (a new column or
+   two), independent of key and session, and groups `run_usage` and the budget
+   gate by them.
+
+Also **accept a W3C `traceparent`** when one is present: read its `trace-id` as
+the run and `parent-id` as the agent edge. Then a stack that already propagates
+OpenTelemetry trace context is correlated for free, and one that does not uses
+the minted `run` token. Either way the id is a header on the inference request
+— the Bifrost pattern — tied to a mint when a budget must be enforced.
+
+Keys need not be shared. A per-agent key keeps its own model bindings and its
+own per-key budget, and the run budget sums across the keys and machines that
+carry the run id — which is the cross-machine, cross-key case your orchestrator
+already creates. The IETF's warning stands: because propagation is not
+transitive, a grandchild agent only joins the run if its parent passed the id
+on; the orchestrator (or the trace layer) has to carry it down every hop, and a
+missing id just means that agent is billed to its key but not to the run.
 
 ## Proposed read tools
 
@@ -121,18 +158,20 @@ request log the same way. The orchestrator sees it and reacts.
   model-switching changes spend linearly. A cost readout must say which it is
   showing: DeepSeek money, or subscription window share.
 - **Per-agent model switching is not `bind_model`.** `bind_model` moves a name
-  for the whole client / every chat. Under a shared key (approach 1) the agents
-  share slot bindings, so the orchestrator cannot rebind one agent's model
-  without moving it for all. Per-agent model choice therefore means **the agent
-  picks a lighter model name (slot) on its own calls**, not a global rebind —
-  or each agent has its own key with its own bindings (approach 3). This is a
-  reason the shared-key choice and the model-adjustment goal pull against each
-  other, and worth deciding early.
+  for the whole client / every chat, so two agents on the same key share its
+  bindings and cannot be switched apart. With a key per agent — the
+  cross-machine case — each has its own bindings, so the orchestrator can steer
+  one agent to a lighter model without touching the others. Where agents do
+  share a key, per-agent model choice instead means **the agent picks a lighter
+  model name (slot) on its own calls**. So "switch the heavy agent down" is
+  either a per-key rebind or the agent's own slot choice — never a single
+  global rebind.
 
 ## A staged plan
 
-1. `run_usage` read tool + run/agent correlation (approach 1): the orchestrator
-   can see per-agent, per-model spend live. Low risk, reuses the data.
+1. `run_usage` read tool + the run header and the minted `run` token (reading a
+   `traceparent` when present): the orchestrator sees per-agent, per-model
+   spend live, across machines and keys. Reuses the usage data.
 2. Per-model cost readout, honest about subscription vs DeepSeek.
 3. Per-agent / per-run budget gate (extends the key-budget refusal).
 4. If wanted: per-model window-cost weighting so the subscription % responds to
@@ -140,12 +179,15 @@ request log the same way. The orchestrator sees it and reacts.
 
 ## Open questions for the owner
 
-- **Does your orchestration stack propagate any correlation id** (a trace/run
-  header) to summoned peer agents? If yes, approach 2 is cleaner; if no,
-  approach 1 is the only one that works without framework changes.
-- **Do summoned agents share the orchestrator's key, or get their own?** This
-  decides approach 1 vs 3, and whether per-agent model switching is a slot
-  choice or a per-key binding.
+- **Does your orchestration stack emit a W3C `traceparent`** (or any
+  correlation header) on the agents' LLM calls? If it does, the gateway reads
+  it for free; if not, the orchestrator mints and propagates the `run` token.
+  Worth finding out first — it decides whether the minted token is the only
+  path or a fallback.
+- **Can the orchestrator inject headers into a summoned agent's gateway config**
+  on another machine — does your summon step already seed the child's key/env,
+  so it could add the run id the same way? If not, how does a peer agent learn
+  the run id.
 - **How fine does "live" need to be?** Poll-between-steps (seconds to a step)
   is all MCP allows; is that enough, or is there an out-of-band channel in your
   stack that could carry a push?
