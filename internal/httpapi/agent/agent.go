@@ -14,25 +14,28 @@
 // admin session, because what is offered is exactly that one client and
 // nothing past it.
 //
-// Two tiers:
+// Three tiers:
 //
 //	read    status, usage, list_models, client, chats, agents, run_usage,
 //	        name_chat — always
-//	manage  bind_model, add_model, remove_model, update_config,
-//	        set_session_budget, open_run, set_run_budget, close_run — only while
-//	        the client's "Agent may manage this client" switch is on
-//	        (agent_manage in schema.sql), off by default
+//	manage  bind_model, add_model, remove_model, update_config — only while the
+//	        client's "Agent may manage this client" switch is on (agent_manage
+//	        in schema.sql), off by default: these change what the client is
+//	budget  set_session_budget, open_run, set_run_budget, close_run — only while
+//	        its "Agent may manage token budgets" switch is on (agent_budget),
+//	        off by default: these only ration the client's own spend, so they
+//	        are a narrower grant than manage and a switch of their own
 //
 // Never anything else: not its limits, its key, its type, its enable switch,
-// not the accounts, other clients or the gateway's settings. Every manage
-// call, allowed or refused, is logged at warn level as an admin change is,
-// and filed in the request log under the client (audit), where the operator
-// already looks at what a client did.
+// not the accounts, other clients or the gateway's settings. Every manage or
+// budget call, allowed or refused, is logged at warn level as an admin change
+// is, and filed in the request log under the client (audit), where the
+// operator already looks at what a client did.
 //
-// The manage tools are listed whether or not the switch is on: a client
-// caches the list, this server pushes nothing to tell it the list changed,
-// and a tool that says why it is refused tells the agent who to ask, where
-// one that vanished says nothing.
+// The manage and budget tools are listed whether or not their switch is on: a
+// client caches the list, this server pushes nothing to tell it the list
+// changed, and a tool that says why it is refused tells the agent who to ask,
+// where one that vanished says nothing.
 //
 // The protocol is internal/mcp's. Each tool's validation is the admin API's
 // own: a binding must be one of the client's choices (internal/service/models,
@@ -279,7 +282,7 @@ Read first: "client" shows this client's model names and what each serves now; "
 
 Running a fleet of agents: "agents" lists this key's sessions, each with its tokens by model, so you can watch one and — with set_session_budget — cap it. When your agents span other machines or keys, "open_run" mints a run token; give each agent that token as the header it names, then read the whole fleet across every key with "run_usage" and cap it with set_run_budget, close_run to end it. "name_chat" titles a chat and needs no manage switch.
 
-Changing the client (bind_model, add_model, remove_model, update_config) and setting budgets (set_session_budget, open_run, set_run_budget, close_run) need the operator to have turned on "Agent may manage this client" on the client's page; until then those tools say so. "status" reports whether it is on.
+Changing the client (bind_model, add_model, remove_model, update_config) needs the operator to have turned on "Agent may manage this client"; setting budgets (set_session_budget, open_run, set_run_budget, close_run) needs a separate switch, "Agent may manage token budgets", since a budget only rations spend and never changes what the client serves. Both are on the client's page, both off until turned on; "status" reports each, and until then those tools say so.
 
 A model name serves every chat of this client. To switch only the chat you are in, use the client's own model picker instead: /model in Claude Code and Codex, ctrl+l in crush, /models in opencode.`
 

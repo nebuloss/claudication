@@ -324,6 +324,34 @@ func TestClientAgentManageSwitch(t *testing.T) {
 	}
 }
 
+// Budgeting is its own switch, independent of agent management: a client may
+// let its agent set budgets without letting it rebind models, and either way
+// the key the MCP server reads carries both flags.
+func TestClientAgentBudgetSwitch(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	c := makeClient(t, st, "box", "claude-code")
+	if k, _ := st.Key(ctx, c.ID); k.AgentBudget {
+		t.Fatal("a new client lets its agent set budgets")
+	}
+	if err := st.SetClientAgentBudget(ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// On, and the manage switch is untouched: the two are independent.
+	if k, _ := st.Key(ctx, c.ID); !k.AgentBudget || k.AgentManage {
+		t.Errorf("budget switch did not stand alone: budget %v, manage %v", k.AgentBudget, k.AgentManage)
+	}
+	if err := st.SetClientAgentBudget(ctx, c.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if k, _ := st.Key(ctx, c.ID); k.AgentBudget {
+		t.Error("switched off, still on")
+	}
+	if err := st.SetClientAgentBudget(ctx, "nope", true); !errors.Is(err, ErrClientNotFound) {
+		t.Errorf("an unknown client: %v", err)
+	}
+}
+
 // One client's or one account's traffic, by model name and the model that
 // served it, inside the window only; KeyRequests is every request a key sent,
 // refusals included, the gateway's own left out.

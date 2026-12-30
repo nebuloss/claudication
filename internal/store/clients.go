@@ -480,6 +480,22 @@ func (s *Store) SetClientAgentManage(ctx context.Context, keyID string, on bool)
 	return nil
 }
 
+// SetClientAgentBudget switches whether a client's own agent may set its token
+// budgets (session and run) through the gateway's MCP server. Separate from
+// SetClientAgentManage because budgeting only rations the client's own spend;
+// any type may have it, each reaching the server with its key.
+func (s *Store) SetClientAgentBudget(ctx context.Context, keyID string, on bool) error {
+	defer s.changed(live.Clients)
+	res, err := s.db.ExecContext(ctx, `UPDATE clients SET agent_budget = ? WHERE key_id = ?`, on, keyID)
+	if err != nil {
+		return fmt.Errorf("switch agent budgeting: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrClientNotFound
+	}
+	return nil
+}
+
 // SetClientNameChats switches the gateway's naming of a client's chats on or
 // off. Refused for a type that names its own (clients.Type, NamesItsChats):
 // reading that name spends nothing, so it has no switch, and a stored flag

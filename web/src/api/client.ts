@@ -328,6 +328,10 @@ const clients = {
   setAgentManage: async (id: string, enabled: boolean): Promise<ClientWire> =>
     (await http.post<{ client: ClientWire }>(path`/admin/clients/${id}/agent-manage`, { enabled })).client,
 
+  /** Whether its own agent may set its token budgets through the MCP server. */
+  setAgentBudget: async (id: string, enabled: boolean): Promise<ClientWire> =>
+    (await http.post<{ client: ClientWire }>(path`/admin/clients/${id}/agent-budget`, { enabled })).client,
+
   /** Every model the gateway serves, each with whether a direct-mode client may ask for it. */
   models: async (id: string, signal?: AbortSignal): Promise<ModelSwitches> => {
     const res = await http.get<{ models: AccountModel[] | null }>(path`/admin/keys/${id}/models`, signal)

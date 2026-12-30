@@ -87,6 +87,11 @@ function SettingsCard({
       await api.clients.setAgentManage(c.id, on)
       onChanged()
     })
+  const switchBudget = (on: boolean) =>
+    run('budget', async () => {
+      await api.clients.setAgentBudget(c.id, on)
+      onChanged()
+    })
   const setMode = (mode: 'binding' | 'direct') =>
     run('mode', async () => {
       await api.clients.setMode(c.id, mode)
@@ -153,6 +158,17 @@ function SettingsCard({
           disabled={busy !== ''}
           label="Agent may manage this client — lets its agent switch its models and update its config through the gateway's MCP server"
           info="The agent inside this client reaches the gateway's MCP server with the client's own key. Without this it can read what the client serves, its limits and its chats, and name its chats. With it, it can also bind this client's model names to any model it is allowed on its Models page, add and remove names of its own, and make the client's keyless update command. Never its limits, its key, its switches, the accounts or another client. Every change it makes is in the request log, under this client."
+        />
+
+        {/* A narrower grant than managing the client: a budget only caps the
+            client's own spend, never changing what it serves, so it is its own
+            switch. For an orchestrator that runs a fleet of agents. */}
+        <SettingSwitch
+          checked={k.agent_budget}
+          onChange={(v) => void switchBudget(v)}
+          disabled={busy !== ''}
+          label="Agent may manage token budgets — lets its agent cap the spend of its sessions and of a run (a fleet across machines) through the gateway's MCP server"
+          info="For an orchestrator running a fleet of agents. With this on, the client's agent can set a token ceiling on one of its sessions (set_session_budget) and open a run that groups agents across machines and keys and cap its combined spend (open_run, set_run_budget, close_run); over a ceiling, the gateway refuses with the same rate-limit error the key budget gives. It only ever restricts the client's own spend — never widens it, changes what it serves, or touches another client — which is why it is separate from managing the client. Reading a run (run_usage) needs nothing. Every change is in the request log, under this client."
         />
         <ErrorBanner error={error} />
       </Stack>

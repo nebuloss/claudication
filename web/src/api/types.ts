@@ -815,6 +815,13 @@ export interface ClientWire extends ApiKey {
    * until switched on; the read tools need nothing.
    */
   agent_manage: boolean
+  /**
+   * Whether its own agent may set its token budgets through the MCP server:
+   * ceilings on one of its sessions and on a run, the fleet it drives across
+   * machines. A separate switch from agent_manage because a budget only rations
+   * its own spend. Off until switched on.
+   */
+  agent_budget: boolean
   /** While its content is being recorded, when that ends (internal/service/capture). */
   recording_until?: string
   configured_at?: string

@@ -128,7 +128,8 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 			t.Errorf("tools: %v", names)
 		}
 		sc, text, isErr := cl.tool("client", `{}`)
-		if isErr || sc["id"] != c.ID || sc["type"] != "claude-code" || sc["agent_may_manage"] != false {
+		if isErr || sc["id"] != c.ID || sc["type"] != "claude-code" ||
+			sc["agent_may_manage"] != false || sc["agent_may_budget"] != false {
 			t.Fatalf("client: %s", text)
 		}
 		first := sc["model_names"].([]any)[0].(map[string]any)
@@ -590,7 +591,7 @@ func TestMCPAgents(t *testing.T) {
 	}
 }
 
-// set_session_budget puts a ceiling on one session, gated by the manage
+// set_session_budget puts a ceiling on one session, gated by the budget
 // switch; the gateway then refuses that session's requests over it, not
 // another's, and the agents tool shows the budget and what is left.
 func TestMCPSessionBudget(t *testing.T) {
@@ -602,11 +603,11 @@ func TestMCPSessionBudget(t *testing.T) {
 	c, plain := newClient(t, st, "orch", "crush", nil)
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
 
-	// The manage switch gates it: off, it refuses and says so.
-	if _, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage") {
+	// The budget switch gates it, not the manage one: off, it refuses and says so.
+	if _, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage token budgets") {
 		t.Fatalf("set_session_budget without the switch: %v %s", isErr, text)
 	}
-	if err := st.SetClientAgentManage(ctx, c.ID, true); err != nil {
+	if err := st.SetClientAgentBudget(ctx, c.ID, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -674,8 +675,8 @@ func TestMCPSessionBudget(t *testing.T) {
 }
 
 // open_run mints a run a whole fleet carries across keys; the gateway sums and
-// gates it there, run_usage reads it, and close_run ends it — all at the manage
-// tier.
+// gates it there, run_usage reads it, and close_run ends it — all at the budget
+// tier, its own switch apart from manage.
 func TestMCPRun(t *testing.T) {
 	srv, st, url := mcpServer(t)
 	ctx := context.Background()
@@ -687,14 +688,22 @@ func TestMCPRun(t *testing.T) {
 	oc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + orchKey}
 	pc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + peerKey}
 
-	// Manage gates open_run: off, it refuses and says so.
-	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage") {
+	// The budget switch gates open_run, not the manage one: off, it refuses.
+	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage token budgets") {
 		t.Fatalf("open_run without the switch: %v %s", isErr, text)
 	}
+	// Managing the client is a different, broader grant: on alone, it does not
+	// unlock budgeting — the whole point of the separate switch.
 	if err := st.SetClientAgentManage(ctx, orch.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetClientAgentManage(ctx, peer.ID, true); err != nil {
+	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage token budgets") {
+		t.Fatalf("open_run with only the manage switch on: %v %s", isErr, text)
+	}
+	if err := st.SetClientAgentBudget(ctx, orch.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetClientAgentBudget(ctx, peer.ID, true); err != nil {
 		t.Fatal(err)
 	}
 

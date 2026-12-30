@@ -35,10 +35,10 @@ is `go doc ./internal/mcp`, and the tools and their handlers
 | `bind_model` | manage | Binds one of its names to a model or target `list_models` offers; nothing else is accepted |
 | `add_model`, `remove_model` | manage | A name of its own for its picker, on a type that takes them; the type's own names stay |
 | `update_config` | manage | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
-| `set_session_budget` | manage | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
-| `open_run` | manage | Opens a **run** and mints its token — one budgeted group for a fleet that may span machines and keys ([below](#spanning-machines-and-keys)); returns the header to set on each agent. Optional `tokens` budget. Held in memory, cleared on restart |
-| `set_run_budget` | manage | Sets or clears (`tokens` 0) the budget on a run you opened, so the gateway refuses the run's next request on any of its keys over it |
-| `close_run` | manage | Forgets a run you opened: it stops grouping and gating new requests; the spend already recorded stays, and `run_usage` still reads it |
+| `set_session_budget` | budget | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
+| `open_run` | budget | Opens a **run** and mints its token — one budgeted group for a fleet that may span machines and keys ([below](#spanning-machines-and-keys)); returns the header to set on each agent. Optional `tokens` budget. Held in memory, cleared on restart |
+| `set_run_budget` | budget | Sets or clears (`tokens` 0) the budget on a run you opened, so the gateway refuses the run's next request on any of its keys over it |
+| `close_run` | budget | Forgets a run you opened: it stops grouping and gating new requests; the spend already recorded stays, and `run_usage` still reads it |
 
 The server also carries a short `instructions` block (`go doc
 ./internal/httpapi/agent`, `const instructions`) that a client may put before
@@ -75,7 +75,7 @@ The gateway separates the sessions by the id each request carries, needing no
 recording, and the orchestrator maps a session to the agent it launched by that
 id. For subscription fullness rather than token counts, use `usage`.
 
-**Budgeting one agent.** `set_session_budget` (manage tier) puts a token
+**Budgeting one agent.** `set_session_budget` (budget tier) puts a token
 ceiling on one session by its id. Over it, that session's next request is
 refused with the same rate-limit error the key budget gives — a real per-agent
 gate, not only a readout, while the key's own budget still bounds the whole
@@ -89,7 +89,7 @@ unaffected. A session with no budget of its own is bounded only by the key's.
 
 `agents` and `set_session_budget` reach only **one key's** sessions. When an
 orchestrator summons agents that run on other machines under their own keys, no
-key or session links them — so a **run** does. `open_run` (manage tier) mints
+key or session links them — so a **run** does. `open_run` (budget tier) mints
 an unguessable run token, owned by the client that opened it, with an optional
 budget. The orchestrator gives each agent it summons that token as the header
 `X-Claudication-Run` — in Claude Code, through `ANTHROPIC_CUSTOM_HEADERS` in
@@ -124,20 +124,28 @@ client 404 (a JSON-RPC error saying where to turn it on), as a switched-off
 gateway does, whatever the client's own switch says; clients keep the server
 in their files, so turning it back on needs nothing reinstalled.
 
-## The manage tier
+## The manage and budget tiers
 
-The **manage** tools work only while the client's **Agent may manage this
-client** switch (its Settings card) is on, and it is off for every client
-until the operator turns it on. They are listed either way — a client keeps
-its tool list, and this server tells it nothing later — and refuse, saying
-who can turn the switch on. Nothing here reaches a client's limits, key, type
-or enable switch, the accounts, another client or the gateway's settings.
-Every manage call, allowed or refused, is logged at warn level and filed in
-the **request log** under the client, path `/mcp/<tool>`, with the name and
-model it touched in the model column. A change made is its own kind of row —
-*Forwarded: no, a change*, its own entry in that column's filter — and is in
-no chart, total or refusal count; a refused one is a refusal like any other
-(403 with the switch off, 400 otherwise).
+Two switches, each off for every client until the operator turns it on, each
+on the client's Settings card. The **manage** tools (`bind_model`, `add_model`,
+`remove_model`, `update_config`) work only while **Agent may manage this
+client** is on: they change what the client *is* — its model bindings, its
+config. The **budget** tools (`set_session_budget`, `open_run`,
+`set_run_budget`, `close_run`) work only while **Agent may manage token
+budgets** is on: they only *ration* the client's own spend, never changing what
+it serves, so they are a narrower grant and a switch of their own, for an
+operator who wants a fleet orchestrator without handing over the models.
+
+Both tiers behave the same otherwise. Their tools are listed whether or not the
+switch is on — a client keeps its tool list, and this server tells it nothing
+later — and refuse with the switch off, saying who can turn it on. Nothing in
+either reaches a client's limits, key, type or enable switch, the accounts,
+another client or the gateway's settings. Every call, allowed or refused, is
+logged at warn level and filed in the **request log** under the client, path
+`/mcp/<tool>`, with the name and model it touched in the model column. A change
+made is its own kind of row — *Forwarded: no, a change*, its own entry in that
+column's filter — and is in no chart, total or refusal count; a refused one is
+a refusal like any other (403 with the switch off, 400 otherwise).
 
 `update_config` writes the address the client's machine was set up with: the
 one the last install or update command it fetched carried, which the gateway

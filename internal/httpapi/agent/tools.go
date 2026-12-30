@@ -26,8 +26,12 @@ const perChat = "A model name serves every chat of this client, on every machine
 	"To switch only the chat you are in, use the client's own model picker instead — /model in Claude Code and Codex, " +
 	"ctrl+l in crush, /models in opencode — and leave this alone."
 
-// manageNeeded says what a manage tool needs, at the head of its description.
+// manageNeeded says what a manage tool needs, at the head of its description;
+// budgetNeeded the same for a budgeting tool, which has its own switch.
 const manageNeeded = "Needs the client's \"Agent may manage this client\" switch, which only an administrator can turn on, " +
+	"on the client's page in the gateway's admin UI; without it this refuses and says so. "
+
+const budgetNeeded = "Needs the client's \"Agent may manage token budgets\" switch, which only an administrator can turn on, " +
 	"on the client's page in the gateway's admin UI; without it this refuses and says so. "
 
 // bindingSchema is a binding's two forms, as a tool takes them.
@@ -239,7 +243,7 @@ func (a *Agent) tools() []mcp.Tool {
 		},
 		{
 			Name: "set_session_budget", Title: "Budget one session", Destructive: true,
-			Description: manageNeeded + "Sets a token budget on **one session** of this client — one chat, by its id from the " +
+			Description: budgetNeeded + "Sets a token budget on **one session** of this client — one chat, by its id from the " +
 				"agents or chats tool — so the gateway refuses that session's next request once it has spent that many " +
 				"tokens in the last " + limits.BudgetWindow.String() + ", with the same rate-limit error the key budget gives. For an orchestrator: a " +
 				"ceiling on one agent it manages, while the key's own budget still bounds the whole fleet. tokens is the " +
@@ -255,11 +259,11 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["tokens"],
   "additionalProperties": false
 }`),
-			Call: a.manage("set_session_budget", a.setSessionBudget),
+			Call: a.budget("set_session_budget", a.setSessionBudget),
 		},
 		{
 			Name: "open_run", Title: "Open a run", Destructive: true,
-			Description: manageNeeded + "Opens a **run**: one budgeted group for a whole fleet of agents you are about to " +
+			Description: budgetNeeded + "Opens a **run**: one budgeted group for a whole fleet of agents you are about to " +
 				"summon, including peers on other machines under their own keys — which neither the key budget nor a " +
 				"session budget can span. Returns an unguessable run token. Give each agent you summon that token as the " +
 				"header " + api.HeaderRun + " (in Claude Code, ANTHROPIC_CUSTOM_HEADERS set in its env or settings before " +
@@ -275,11 +279,11 @@ func (a *Agent) tools() []mcp.Tool {
   },
   "additionalProperties": false
 }`),
-			Call: a.manage("open_run", a.openRun),
+			Call: a.budget("open_run", a.openRun),
 		},
 		{
 			Name: "set_run_budget", Title: "Budget a run", Destructive: true,
-			Description: manageNeeded + "Sets or changes the token budget on a run you opened (open_run), by its token, so " +
+			Description: budgetNeeded + "Sets or changes the token budget on a run you opened (open_run), by its token, so " +
 				"the gateway refuses the run's next request — on any of the keys that carry it — once the run has spent " +
 				"that many tokens in the last " + limits.BudgetWindow.String() + ", with the same rate-limit error the key " +
 				"budget gives. tokens is the budget; 0 clears it (the run stays open and still groups). Only a run you " +
@@ -293,11 +297,11 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["run", "tokens"],
   "additionalProperties": false
 }`),
-			Call: a.manage("set_run_budget", a.setRunBudget),
+			Call: a.budget("set_run_budget", a.setRunBudget),
 		},
 		{
 			Name: "close_run", Title: "Close a run", Destructive: true,
-			Description: manageNeeded + "Closes a run you opened (open_run), by its token: its budget stops being enforced " +
+			Description: budgetNeeded + "Closes a run you opened (open_run), by its token: its budget stops being enforced " +
 				"and later requests carrying the token are no longer grouped into it. The spend already recorded stays, so " +
 				"run_usage still reads it. Only a run you opened.",
 			InputSchema: json.RawMessage(`{
@@ -308,7 +312,7 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["run"],
   "additionalProperties": false
 }`),
-			Call: a.manage("close_run", a.closeRun),
+			Call: a.budget("close_run", a.closeRun),
 		},
 	}
 }
@@ -365,7 +369,7 @@ func (a *Agent) status(ctx context.Context, _ json.RawMessage) (any, error) {
 	}
 	out := map[string]any{
 		"gateway": map[string]any{"accepting": a.d.Enabled.On()},
-		"client":  map[string]any{"name": c.Name, "type": c.Type, "agent_may_manage": c.AgentManage},
+		"client":  map[string]any{"name": c.Name, "type": c.Type, "agent_may_manage": c.AgentManage, "agent_may_budget": c.AgentBudget},
 		"limits":  lim,
 		"usage":   use,
 	}
@@ -558,6 +562,7 @@ func (a *Agent) client(ctx context.Context, _ json.RawMessage) (any, error) {
 		"id": c.ID, "name": c.Name, "type": t.ID, "type_label": t.Label, "api": apiTitle,
 		"mode":              c.Mode,
 		"agent_may_manage":  c.AgentManage,
+		"agent_may_budget":  c.AgentBudget,
 		"takes_added_names": t.ExtraSlots != "",
 		"configured":        c.ConfiguredAt != nil,
 		"model_names":       names,
@@ -833,13 +838,48 @@ func (a *Agent) nameChat(ctx context.Context, args json.RawMessage) (any, error)
 
 // ── manage ──────────────────────────────────────────────────────────────────
 
-// manageCall is a manage tool's own work: what it did, for the answer, and
+// manageCall is a write tool's own work: what it did, for the answer, and
 // the name and model the audit row shows.
 type manageCall func(ctx context.Context, c store.Client, args json.RawMessage) (out any, name, model string, err error)
 
-// manage is a manage tool: refused unless the client's switch is on, and
-// every call, refused or not, logged and filed in the request log.
+// gate is the per-client switch a write tool needs on: whether it is on for a
+// client, and the refusal shown when it is off, which names the switch to turn
+// on.
+type gate struct {
+	on      func(store.Client) bool
+	refusal string
+}
+
+// A write tool is behind one of two switches. manageGate guards the tools that
+// change what the client is — its model bindings, its config. budgetGate guards
+// the tools that only ration its own spend. They are separate because budgeting
+// can never change what the client serves, so letting an agent do it is not the
+// same decision an operator makes in letting it rewrite the client.
+var (
+	manageGate = gate{
+		on: func(c store.Client) bool { return c.AgentManage },
+		refusal: "this client's agent may not change it: an administrator can turn on \"Agent may manage " +
+			"this client\" on its page in the gateway's admin UI. The read tools work without it.",
+	}
+	budgetGate = gate{
+		on: func(c store.Client) bool { return c.AgentBudget },
+		refusal: "this client's agent may not set its budgets: an administrator can turn on \"Agent may manage " +
+			"token budgets\" on its page in the gateway's admin UI. The read tools, run_usage included, work without it.",
+	}
+)
+
+// manage is a write tool behind manageGate; budget one behind budgetGate.
 func (a *Agent) manage(tool string, run manageCall) func(context.Context, json.RawMessage) (any, error) {
+	return a.gated(manageGate, tool, run)
+}
+
+func (a *Agent) budget(tool string, run manageCall) func(context.Context, json.RawMessage) (any, error) {
+	return a.gated(budgetGate, tool, run)
+}
+
+// gated is a write tool: refused unless the client's switch g is on, and every
+// call, refused or not, logged and filed in the request log.
+func (a *Agent) gated(g gate, tool string, run manageCall) func(context.Context, json.RawMessage) (any, error) {
 	return func(ctx context.Context, args json.RawMessage) (any, error) {
 		c, err := a.self(ctx)
 		if err != nil {
@@ -847,13 +887,13 @@ func (a *Agent) manage(tool string, run manageCall) func(context.Context, json.R
 		}
 		var out any
 		var name, model string
-		if !c.AgentManage {
-			err = mcp.Refuse("this client's agent may not change it: an administrator can turn on \"Agent may manage " +
-				"this client\" on its page in the gateway's admin UI. The read tools work without it.")
+		off := !g.on(c)
+		if off {
+			err = mcp.Refuse(g.refusal)
 		} else {
 			out, name, model, err = run(ctx, c, args)
 		}
-		a.audit(ctx, c, tool, name, model, err)
+		a.audit(ctx, c, tool, name, model, err, off)
 		return out, err
 	}
 }
@@ -865,14 +905,14 @@ func (a *Agent) manage(tool string, run manageCall) func(context.Context, json.R
 // steps over it, and it is not a refusal, so no refusal count does either.
 // Refused calls are filed too, as refusals, with why — an agent trying what
 // it may not is worth seeing.
-func (a *Agent) audit(ctx context.Context, c store.Client, tool, name, model string, err error) {
+func (a *Agent) audit(ctx context.Context, c store.Client, tool, name, model string, err error, gateOff bool) {
 	info := callOf(ctx)
 	status, why, refused := 200, "", err != nil
 	var te *mcp.ToolError
 	var pe *mcp.ParamsError
 	switch {
 	case err == nil:
-	case errors.As(err, &te) && !c.AgentManage:
+	case errors.As(err, &te) && gateOff:
 		status, why = 403, te.Message
 	case errors.As(err, &te):
 		status, why = 400, te.Message

@@ -44,6 +44,9 @@ type ClientJSON struct {
 	// AgentManage is its "Agent may manage this client" switch: whether its
 	// own agent may change it through the MCP server (internal/httpapi/agent).
 	AgentManage bool `json:"agent_manage"`
+	// AgentBudget is its "Agent may manage token budgets" switch: whether its
+	// own agent may set its session and run budgets through the MCP server.
+	AgentBudget bool `json:"agent_budget"`
 	// RecordingUntil is when recording its content ends, while it is on
 	// (internal/service/capture).
 	RecordingUntil *time.Time `json:"recording_until,omitempty"`
@@ -102,7 +105,7 @@ type SlotJSON struct {
 func (s *Admin) clientJSON(ctx context.Context, c store.Client, key KeyJSON) ClientJSON {
 	out := ClientJSON{KeyJSON: key, Type: c.Type, Accent: c.Accent, Mode: c.Mode, Disabled: c.DisabledAt != nil,
 		NameChats: c.NameChats || c.Spec().NamesItsChats,
-		FitImages: c.FitImages, AgentManage: c.AgentManage,
+		FitImages: c.FitImages, AgentManage: c.AgentManage, AgentBudget: c.AgentBudget,
 		Slots: make([]SlotJSON, 0, len(c.Slots))}
 	if c.DisabledAt != nil {
 		out.DisabledAt = c.DisabledAt.UTC().Format(time.RFC3339)
@@ -505,6 +508,33 @@ func (s *Admin) handleSetClientAgentManage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.log.Warn("client agent management switched", "id", c.ID, "name", c.Name, "enabled", *body.Enabled,
+		"ip", httpx.ClientIP(r.Context()))
+	s.writeClient(w, r, c.ID, nil)
+}
+
+// handleSetClientAgentBudget switches whether a client's own agent may set its
+// token budgets through the MCP server, from its next call. Separate from
+// agent management: budgeting only rations the client's own spend, so it is not
+// the same decision as letting the agent change what the client serves.
+func (s *Admin) handleSetClientAgentBudget(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.loadClient(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !httpx.DecodeJSON(w, r, &body) {
+		return
+	}
+	if body.Enabled == nil {
+		httpx.WriteError(w, http.StatusBadRequest, httpx.KindInvalidRequest, switchUsage)
+		return
+	}
+	if s.clientError(w, s.store.SetClientAgentBudget(r.Context(), c.ID, *body.Enabled), "switch agent budgeting") {
+		return
+	}
+	s.log.Warn("client agent budgeting switched", "id", c.ID, "name", c.Name, "enabled", *body.Enabled,
 		"ip", httpx.ClientIP(r.Context()))
 	s.writeClient(w, r, c.ID, nil)
 }

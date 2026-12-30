@@ -102,6 +102,13 @@ CREATE TABLE clients (
     -- remove its own, and make its update command. Off unless switched on:
     -- it hands a model the operator's choice of what the client runs.
     agent_manage  INTEGER NOT NULL DEFAULT 0,
+    -- Whether the client's own agent may set token budgets through the MCP
+    -- server: ceilings on one of its sessions and on a run, the fleet it drives
+    -- across machines and keys (internal/httpapi/agent, internal/service/limits
+    -- Runs). Separate from agent_manage because these only ration the client's
+    -- own spend, never change what it serves or its config. Off unless switched
+    -- on.
+    agent_budget  INTEGER NOT NULL DEFAULT 0,
     -- The address its machine was set up with: the base the last install or
     -- update command it fetched wrote into its files. The MCP server's
     -- update_config writes that one again rather than guess one from the
