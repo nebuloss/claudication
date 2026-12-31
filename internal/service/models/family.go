@@ -40,7 +40,7 @@ import (
 //  3. Each provider has a mode (Modes): families, the default, offers each
 //     family as one choice everywhere a model is offered — a slot's menu, a
 //     client's Allowed models, a direct-mode client's list and /v1/models, the
-//     MCP server's list_models — and no version; every model offers each
+//     MCP server's model_list — and no version; every model offers each
 //     version and no family, as the gateway did before families. The mode
 //     changes what is offered and nothing that is bound: a binding made in
 //     the other mode keeps serving, and its menu shows it as bound now.

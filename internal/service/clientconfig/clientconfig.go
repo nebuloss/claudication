@@ -11,7 +11,7 @@
 //
 // The gateway writes them, and only the gateway: the admin UI shows what this
 // returns (GET /admin/clients/{id}/files), the install and update commands
-// carry it, and the MCP server's update_config makes the same update command
+// carry it, and the MCP server's config_update makes the same update command
 // for a client's own agent (internal/httpapi/agent). Until the agent could
 // ask for one, the UI wrote the files itself and handed them over; a second
 // writer here would have been a second copy to keep in step, so the one

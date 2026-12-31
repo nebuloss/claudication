@@ -1,9 +1,9 @@
 # Design: agent token budgets and load balancing
 
 **Status: stages 1, 2 and 5 have shipped** — the `agents` read tool and the
-per-session gate (`set_session_budget`), the same-machine per-session,
+per-session gate (`session_budget`), the same-machine per-session,
 per-model readout and ceiling ([mcp.md](mcp.md#following-a-fleet-of-agents));
-and the cross-machine run id — `open_run` / `set_run_budget` / `close_run` /
+and the cross-machine run id — `run_open` / `run_budget` / `run_close` /
 `run_usage`, a minted token (or a W3C `traceparent`) read off each inference
 request, recorded per usage row, summed and gated across the keys that carry it
 ([mcp.md](mcp.md#spanning-machines-and-keys)). What is left is the per-model
@@ -46,8 +46,8 @@ separate keys and boxes are the hard part.
 - Enforcement: a **per-key token budget**, a rolling 24 h window
   (`gateway/budget.go`). Over budget, the next request is refused with a
   retry-after. This is the enforcement primitive the design reuses.
-- The MCP tools ([mcp.md](mcp.md)): `status`, `usage`, `list_models`,
-  `client`, `chats`, `bind_model`. `usage` already reports subscription
+- The MCP tools ([mcp.md](mcp.md)): `status`, `usage`, `model_list`,
+  `client`, `chats`, `model_bind`. `usage` already reports subscription
   fullness and this client's estimated spend, per provider.
 
 ## Constraint 1 — the gateway cannot interrupt a running agent
@@ -282,11 +282,11 @@ An orchestrator polls between steps and decides. No push needed.
 ## Proposed budget gate
 
 Same machine, one key — *shipped*: a **per-session** budget keyed by
-`ConversationID` (`set_session_budget`), plus the existing per-key budget as
+`ConversationID` (`session_budget`), plus the existing per-key budget as
 the fleet ceiling — over its slice an agent's next request is refused by
 session, the per-key refusal bites for the fleet (*Build this first*). Across machines —
-*shipped*: a per-run budget is registered when the run opens (`open_run`) or
-changed later (`set_run_budget`), and over the run total the next request on any
+*shipped*: a per-run budget is registered when the run opens (`run_open`) or
+changed later (`run_budget`), and over the run total the next request on any
 of its keys is refused, the same rate-limit refusal as the key budget, filed in
 the request log the same way (`gateway/budget.go` `withinRunBudget`). The
 orchestrator sees it and reacts.
@@ -307,7 +307,7 @@ orchestrator sees it and reacts.
   (`internal/provider/deepseek`). There, cost per model per token is exact and
   model-switching changes spend linearly. A cost readout must say which it is
   showing: DeepSeek money, or subscription window share.
-- **Per-agent model switching is not `bind_model`.** `bind_model` moves a name
+- **Per-agent model switching is not `model_bind`.** `model_bind` moves a name
   for the whole client / every chat, so two agents on the same key share its
   bindings and cannot be switched apart. With a key per agent — the
   cross-machine case — each has its own bindings, so the orchestrator can steer
@@ -326,7 +326,7 @@ orchestrator sees it and reacts.
    ([mcp.md](mcp.md#following-a-fleet-of-agents)).
 2. Per-model cost beside each agent, honest about subscription vs DeepSeek.
 3. A per-session budget gate keyed by `ConversationID` — *shipped*:
-   `set_session_budget` registers an in-memory ceiling, and the gateway refuses
+   `session_budget` registers an in-memory ceiling, and the gateway refuses
    an over-budget session's next request, the key budget's refusal per session
    (`gateway/budget.go` `withinSessionBudget`, `limits.SessionBudgets`).
 4. If needed, the finer within-session subagent split (capture + the lifted
@@ -335,7 +335,7 @@ orchestrator sees it and reacts.
    (`ANTHROPIC_CUSTOM_HEADERS`) or a `traceparent`, recorded per usage row
    (`run_id`, `run_agent`), so separate keys / boxes join one run, with a
    per-run gate across them (`limits.Runs`, `gateway/budget.go`
-   `withinRunBudget`; `open_run` / `set_run_budget` / `close_run` / `run_usage`;
+   `withinRunBudget`; `run_open` / `run_budget` / `run_close` / `run_usage`;
    [mcp.md](mcp.md#spanning-machines-and-keys)).
 6. If wanted: per-model window-cost weighting so the subscription % responds to
    model choice — its own measurement task.

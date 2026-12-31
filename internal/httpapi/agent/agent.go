@@ -15,21 +15,24 @@
 // nothing past it.
 //
 // The read tools are always there; every write tool needs the client granted
-// one capability (internal/service/clients, Capabilities), off by default, each
-// the operator's grant under the client's MCP authorization (client_grants in
-// schema.sql):
+// the class it belongs to (internal/service/clients, Capabilities), off by
+// default, each the operator's grant under the client's MCP authorization
+// (client_grants in schema.sql). A grant is a class, not a tool, so the set of
+// grants stays small as tools multiply (docs/design-mcp.md):
 //
-//	read      status, usage, list_models, client, chats, agents, run_usage,
-//	          name_chat — always, no grant
-//	bindings  bind_model — rebind a model name of the client's
-//	names     add_model, remove_model — add and remove its own model names
-//	config    update_config — make its update command
-//	budgets   set_session_budget, open_run, set_run_budget, close_run — ration
-//	          its own spend; a narrower grant than touching what it serves
+//	(free)   status, usage, model_list, client, chat_list, agent_list,
+//	         run_usage, run_list — reading your own client needs no grant
+//	models   model_bind, model_add, model_remove, model_mode — its names and
+//	         what they serve, only to models it is allowed
+//	config   config_update — make its update command
+//	chats    chat_rename — rename its conversations
+//	spend    session_budget, run_open, run_budget, run_close — ration its own
+//	         spend; a narrower grant than touching what it serves
+//	prefs    pref_chat_naming, pref_image_fit — its request-shaping toggles
 //
-// A capability is finer than one manage switch so an operator grants exactly
-// what a client's agent needs — a run's orchestrator can be let budget without
-// being let rewrite the client's models or config.
+// A class is grantable on its own so an operator gives exactly what a client's
+// agent needs — a run's orchestrator can be let into spend without being let
+// rewrite the client's models or config.
 //
 // Never anything else: not its limits, its key, its type, its enable switch,
 // not the accounts, other clients or the gateway's settings. Every write call,
@@ -63,6 +66,7 @@ import (
 	"claudication/internal/httpapi/httpx"
 	"claudication/internal/mcp"
 	"claudication/internal/service/clientconfig"
+	"claudication/internal/service/clients"
 	"claudication/internal/service/install"
 	"claudication/internal/service/limits"
 	modelsvc "claudication/internal/service/models"
@@ -85,6 +89,9 @@ type Store interface {
 	RunAgentModels(ctx context.Context, runID, keyID string, since time.Time) ([]store.RunAgentModel, error)
 	ChatOfKey(ctx context.Context, id, keyID string) (bool, error)
 	SetManualTitle(ctx context.Context, id, title string) (string, error)
+	SetClientMode(ctx context.Context, keyID string, mode clients.Mode) error
+	SetClientNameChats(ctx context.Context, keyID string, on bool) error
+	SetClientFitImages(ctx context.Context, keyID string, on bool) error
 }
 
 // Models is the model list as the tools read it: the answers the admin page
@@ -105,13 +112,13 @@ type Deps struct {
 	Log    *slog.Logger
 	Store  Store
 	Models Models
-	// Install keeps the update links update_config makes.
+	// Install keeps the update links config_update makes.
 	Install *install.Links
 	Budgets *limits.Budgets
-	// SessionBudgets is the per-session ceilings the set_session_budget tool
-	// sets and the agents tool reports; the one the gateway enforces against.
+	// SessionBudgets is the per-session ceilings the session_budget tool
+	// sets and the agent_list tool reports; the one the gateway enforces against.
 	SessionBudgets *limits.SessionBudgets
-	// Runs is the open runs the open_run / set_run_budget / close_run tools
+	// Runs is the open runs the run_open / run_budget / run_close tools
 	// mint and budget and the run_usage tool reports; the one the gateway gates
 	// a run's requests against, across the keys that carry it.
 	Runs     *limits.Runs
@@ -281,17 +288,17 @@ func (a *Agent) serve(w http.ResponseWriter, r *http.Request) {
 // the tools are for before it reads each one.
 const instructions = `These tools are about the client you are running in, as the claudication gateway serves it: its model names and what each serves, the models it may switch them to, its limits and usage, its chats, and — for an orchestrator — the sessions and runs of the agents it drives. "tools/list" is the full catalogue; this tells you where to start.
 
-Read first: "client" shows this client's model names and what each serves now; "list_models" what any of them may be switched to; "status" the gateway, this client's limits and usage, and which capabilities you are granted.
+Read first: "client" shows this client's model names and what each serves now; "model_list" what any of them may be switched to; "status" the gateway, this client's limits and usage, and which classes you are granted.
 
 "usage" says how full the subscriptions behind the gateway are, when they reset, and how much of them this client spent. To keep an eye on a task's cost, note the time it starts, then call usage with since set to it and the thresholds you care about: spent_at for what you spent (5 for 5%), used_at for how full the subscription is (80 for 80%); its alerts say which are crossed.
 
-Running a fleet of agents: "agents" lists this key's sessions, each with its tokens by model, so you can watch one and — with set_session_budget — cap it. When your agents span other machines or keys, "open_run" mints a run token; give each agent that token as the header it names, then read the whole fleet across every key with "run_usage" and cap it with set_run_budget, close_run to end it. "name_chat" titles a chat and needs no grant.
+Running a fleet of agents: "agent_list" lists this key's sessions, each with its tokens by model, so you can watch one and — with session_budget — cap it. When your agents span other machines or keys, "run_open" mints a run token; give each agent that token as the header it names, then read the whole fleet across every key with "run_usage", list the runs you have open with "run_list", cap a run with run_budget, run_close to end it.
 
-Every write tool needs the operator to have granted this client one capability, under its MCP authorization: "Bindings" for bind_model, "Names" for add_model and remove_model, "Config" for update_config, "Budgets" for the budget tools (set_session_budget, open_run, set_run_budget, close_run). They are granted one at a time, so an orchestrator can be let budget a fleet without being let rewrite the client's models or config. All are off until granted; "status" reports which this client holds (agent_granted) and "client" the whole list, and until a capability is granted its tools refuse and say so.
+Every write tool needs the operator to have granted this client the class it belongs to, under its MCP authorization — a class, not a tool: "Models" for model_bind/model_add/model_remove/model_mode, "Config" for config_update, "Chats" for chat_rename, "Spend" for session_budget and the run tools, "Preferences" for pref_chat_naming/pref_image_fit. All are off until granted; "status" reports which this client holds (agent_granted) and "client" the whole list, and until a class is granted its tools refuse and say so. Model changes only ever reach models this client is allowed.
 
 A model name serves every chat of this client. To switch only the chat you are in, use the client's own model picker instead: /model in Claude Code and Codex, ctrl+l in crush, /models in opencode.`
 
-// The chat a call comes from, which name_chat names when it is given none.
+// The chat a call comes from, which chat_rename names when it is given none.
 //
 // What each client sends to an MCP server, read 2026-10-22 (Claude Code
 // 2.1.308 on the wire against a logging server; the rest from source):

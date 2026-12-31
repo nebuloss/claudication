@@ -120,11 +120,11 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 			if tool["description"] == "" || tool["inputSchema"].(map[string]any)["type"] != "object" {
 				t.Errorf("a tool without a description or a schema: %v", tool)
 			}
-			if n := tool["name"]; n == "bind_model" && !strings.Contains(tool["description"].(string), "/model in Claude Code and Codex, ctrl+l in crush, /models in opencode") {
-				t.Errorf("bind_model does not point at the per-chat pickers: %v", tool["description"])
+			if n := tool["name"]; n == "model_bind" && !strings.Contains(tool["description"].(string), "/model in Claude Code and Codex, ctrl+l in crush, /models in opencode") {
+				t.Errorf("model_bind does not point at the per-chat pickers: %v", tool["description"])
 			}
 		}
-		if strings.Join(names, ",") != "status,usage,list_models,client,chats,agents,run_usage,name_chat,bind_model,add_model,remove_model,update_config,set_session_budget,open_run,set_run_budget,close_run" {
+		if strings.Join(names, ",") != "status,usage,model_list,client,chat_list,agent_list,run_usage,run_list,chat_rename,model_bind,model_add,model_remove,model_mode,config_update,session_budget,run_open,run_budget,run_close,pref_chat_naming,pref_image_fit" {
 			t.Errorf("tools: %v", names)
 		}
 		sc, text, isErr := cl.tool("client", `{}`)
@@ -147,7 +147,7 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 	}
 
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
-	sc, text, isErr := cl.tool("list_models", `{}`)
+	sc, text, isErr := cl.tool("model_list", `{}`)
 	if isErr {
 		t.Fatal(text)
 	}
@@ -172,7 +172,7 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 
 	// Every model: each model once, and no family.
 	everyModel(t, srv)
-	sc, text, isErr = cl.tool("list_models", `{}`)
+	sc, text, isErr = cl.tool("model_list", `{}`)
 	if isErr || !strings.Contains(text, `"model": "gpt-6.1-sol"`) || strings.Contains(text, `"follows":`) {
 		t.Errorf("list_models offering every model:\n%s", text)
 	}
@@ -258,7 +258,7 @@ func TestMCPRefusesAsV1Does(t *testing.T) {
 	// The MCP server's own switch: off, 404 for every client, its agent
 	// granted a capability or not, saying where to turn it on; a request
 	// with no key is still 401, and /v1 is untouched.
-	if err := st.SetClientGrant(context.Background(), c.ID, "bindings", true); err != nil {
+	if err := st.SetClientGrant(context.Background(), c.ID, "models", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.mcp.Set(context.Background(), false); err != nil {
@@ -293,9 +293,9 @@ func TestMCPManageTier(t *testing.T) {
 	c, plain := newClient(t, st, "laptop", "crush", nil)
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
 
-	_, text, isErr := cl.tool("bind_model", `{"name":"large","follows":"claude:sonnet"}`)
-	if !isErr || !strings.Contains(text, `not granted "Bindings"`) {
-		t.Fatalf("bind_model without the grant: %v %s", isErr, text)
+	_, text, isErr := cl.tool("model_bind", `{"name":"large","follows":"claude:sonnet"}`)
+	if !isErr || !strings.Contains(text, `not granted "Models"`) {
+		t.Fatalf("model_bind without the grant: %v %s", isErr, text)
 	}
 	if got, _ := st.Client(ctx, c.ID); got.Slots[0].Follows != "claude:opus" {
 		t.Errorf("a refused bind changed the slot: %+v", got.Slots[0])
@@ -320,35 +320,35 @@ func TestMCPManageTier(t *testing.T) {
 		}
 		return out
 	}
-	if got := audit(); len(got) != 1 || got[0] != "/mcp/bind_model Forbidden 1" {
+	if got := audit(); len(got) != 1 || got[0] != "/mcp/model_bind Forbidden 1" {
 		t.Errorf("the refused call's audit: %v", got)
 	}
 
-	for _, ca := range []string{"bindings", "names", "config"} {
+	for _, ca := range []string{"models", "config"} {
 		if err := st.SetClientGrant(ctx, c.ID, ca, true); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Only what the client may be offered: no account lists claude-opus-4.
-	if _, text, isErr := cl.tool("bind_model", `{"name":"large","model":"claude-opus-4"}`); !isErr || !strings.Contains(text, "not available to this client") {
+	if _, text, isErr := cl.tool("model_bind", `{"name":"large","model":"claude-opus-4"}`); !isErr || !strings.Contains(text, "not available to this client") {
 		t.Errorf("an unavailable model: %v %s", isErr, text)
 	}
-	if _, text, isErr := cl.tool("bind_model", `{"name":"large","follows":"claude:opus"}`); !isErr || !strings.Contains(text, "not available") {
+	if _, text, isErr := cl.tool("model_bind", `{"name":"large","follows":"claude:opus"}`); !isErr || !strings.Contains(text, "not available") {
 		t.Errorf("an unresolved target: %v %s", isErr, text)
 	}
-	if _, text, isErr := cl.tool("bind_model", `{"name":"nope","model":"claude-sonnet-5"}`); !isErr || !strings.Contains(text, "large, small") {
+	if _, text, isErr := cl.tool("model_bind", `{"name":"nope","model":"claude-sonnet-5"}`); !isErr || !strings.Contains(text, "large, small") {
 		t.Errorf("a name the client lacks: %v %s", isErr, text)
 	}
-	if _, text, isErr := cl.tool("bind_model", `{"name":"large","model":"x","follows":"claude:sonnet"}`); !isErr || !strings.Contains(text, "not both") {
+	if _, text, isErr := cl.tool("model_bind", `{"name":"large","model":"x","follows":"claude:sonnet"}`); !isErr || !strings.Contains(text, "not both") {
 		t.Errorf("both: %v %s", isErr, text)
 	}
 	// By family, the default: a version is not a name's to pick; the family
 	// is, and which version it serves is the gateway's.
-	if _, text, isErr := cl.tool("bind_model", `{"name":"large","model":"gpt-6.1-sol"}`); !isErr ||
+	if _, text, isErr := cl.tool("model_bind", `{"name":"large","model":"gpt-6.1-sol"}`); !isErr ||
 		!strings.Contains(text, "bound to GPT Sol") {
 		t.Errorf("a version where the provider is offered by family: %v %s", isErr, text)
 	}
-	sc, text, isErr := cl.tool("bind_model", `{"name":"large","follows":"openai:sol"}`)
+	sc, text, isErr := cl.tool("model_bind", `{"name":"large","follows":"openai:sol"}`)
 	if isErr || sc["serving"] != "gpt-6.1-sol" {
 		t.Fatalf("bind_model: %s", text)
 	}
@@ -356,12 +356,12 @@ func TestMCPManageTier(t *testing.T) {
 		t.Errorf("after bind_model: %+v", got.Slots[0])
 	}
 
-	if sc, text, isErr := cl.tool("add_model", `{"name":"deep","follows":"claude:sonnet"}`); isErr || sc["serving"] != "claude-sonnet-5" {
+	if sc, text, isErr := cl.tool("model_add", `{"name":"deep","follows":"claude:sonnet"}`); isErr || sc["serving"] != "claude-sonnet-5" {
 		t.Errorf("add_model: %s", text)
 	}
 	// With no binding, the admin page's rule: the newest Opus, made whether
 	// or not an account serves one yet — none does here.
-	if _, text, isErr := cl.tool("add_model", `{"name":"later"}`); isErr {
+	if _, text, isErr := cl.tool("model_add", `{"name":"later"}`); isErr {
 		t.Errorf("add_model with no binding: %s", text)
 	}
 	// Found by name: two added in the same millisecond are ordered by their
@@ -370,16 +370,16 @@ func TestMCPManageTier(t *testing.T) {
 		got.Slots[slices.IndexFunc(got.Slots, func(s store.ClientSlot) bool { return s.Name == "later" })].Follows != "claude:opus" {
 		t.Errorf("the default binding: %+v", got.Slots)
 	}
-	if _, text, isErr := cl.tool("add_model", `{"name":"nowhere","model":"claude-opus-4"}`); !isErr || !strings.Contains(text, "not available") {
+	if _, text, isErr := cl.tool("model_add", `{"name":"nowhere","model":"claude-opus-4"}`); !isErr || !strings.Contains(text, "not available") {
 		t.Errorf("add_model with an unavailable model: %v %s", isErr, text)
 	}
-	if _, text, isErr := cl.tool("remove_model", `{"name":"later"}`); isErr {
+	if _, text, isErr := cl.tool("model_remove", `{"name":"later"}`); isErr {
 		t.Errorf("remove_model: %s", text)
 	}
-	if _, text, isErr := cl.tool("remove_model", `{"name":"small"}`); !isErr || !strings.Contains(text, "stays") {
+	if _, text, isErr := cl.tool("model_remove", `{"name":"small"}`); !isErr || !strings.Contains(text, "stays") {
 		t.Errorf("a type's own name removed: %v %s", isErr, text)
 	}
-	if _, text, isErr := cl.tool("remove_model", `{"name":"deep"}`); isErr {
+	if _, text, isErr := cl.tool("model_remove", `{"name":"deep"}`); isErr {
 		t.Errorf("remove_model: %s", text)
 	}
 	if got, _ := st.Client(ctx, c.ID); len(got.Slots) != 2 {
@@ -392,12 +392,12 @@ func TestMCPManageTier(t *testing.T) {
 	if got, _ := st.Client(ctx, c.ID); got.ConfiguredAt == nil {
 		t.Error("a call to /mcp did not mark the client set up")
 	}
-	if _, text, isErr := cl.tool("update_config", `{"platform":"mac"}`); !isErr || !strings.Contains(text, "unix or windows") {
+	if _, text, isErr := cl.tool("config_update", `{"platform":"mac"}`); !isErr || !strings.Contains(text, "unix or windows") {
 		t.Errorf("a platform it does not know: %v %s", isErr, text)
 	}
 	// No address recorded for its machine: refused, rather than one read off
 	// this request, which behind a proxy can be one the client cannot reach.
-	if _, text, isErr := cl.tool("update_config", `{"platform":"unix"}`, `{}`, "X-Forwarded-Proto", "https"); !isErr ||
+	if _, text, isErr := cl.tool("config_update", `{"platform":"unix"}`, `{}`, "X-Forwarded-Proto", "https"); !isErr ||
 		!strings.Contains(text, "address this client was set up with") {
 		t.Errorf("update_config with no address known: %v %s", isErr, text)
 	}
@@ -406,7 +406,7 @@ func TestMCPManageTier(t *testing.T) {
 		t.Fatal(err)
 	}
 	for platform, want := range map[string]string{"unix": "| sh", "windows": "| iex"} {
-		sc, text, isErr := cl.tool("update_config", `{"platform":"`+platform+`"}`)
+		sc, text, isErr := cl.tool("config_update", `{"platform":"`+platform+`"}`)
 		if isErr {
 			t.Fatalf("update_config: %s", text)
 		}
@@ -435,8 +435,8 @@ func TestMCPManageTier(t *testing.T) {
 	}
 
 	got := audit()
-	if len(got) != 17 || got[len(got)-1] != "/mcp/update_config OK 3" || got[1] != "/mcp/bind_model Bad Request 1" ||
-		got[6] != "/mcp/bind_model OK 3" {
+	if len(got) != 17 || got[len(got)-1] != "/mcp/config_update OK 3" || got[1] != "/mcp/model_bind Bad Request 1" ||
+		got[6] != "/mcp/model_bind OK 3" {
 		t.Errorf("the audit: %v", got)
 	}
 	// None of it is a request: the client's traffic counts none, and the
@@ -478,7 +478,7 @@ func TestMCPNameChat(t *testing.T) {
 	}
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
 
-	sc, text, isErr := cl.tool("chats", `{}`, `{"sessionId":"sess-codex"}`)
+	sc, text, isErr := cl.tool("chat_list", `{}`, `{"sessionId":"sess-codex"}`)
 	if isErr || sc["current"] != "sess-codex" {
 		t.Fatalf("chats: %s", text)
 	}
@@ -487,8 +487,16 @@ func TestMCPNameChat(t *testing.T) {
 		t.Errorf("chats: %v", list)
 	}
 
-	if _, text, isErr := cl.tool("name_chat", `{"chat_id":"sess-mine","title":"  Fix the login bug  "}`); isErr {
-		t.Fatalf("name_chat: %s", text)
+	// Renaming needs the "Chats" class; until granted it refuses and names it.
+	if _, text, isErr := cl.tool("chat_rename", `{"chat_id":"sess-mine","title":"x"}`); !isErr || !strings.Contains(text, `not granted "Chats"`) {
+		t.Fatalf("chat_rename without the grant: %v %s", isErr, text)
+	}
+	if err := st.SetClientGrant(ctx, c.ID, "chats", true); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, text, isErr := cl.tool("chat_rename", `{"chat_id":"sess-mine","title":"  Fix the login bug  "}`); isErr {
+		t.Fatalf("chat_rename: %s", text)
 	}
 	rec, ok, err := st.TitleRecord(ctx, "sess-mine")
 	if err != nil || !ok || rec.Title != "Fix the login bug" || !rec.Manual {
@@ -502,7 +510,7 @@ func TestMCPNameChat(t *testing.T) {
 		t.Errorf("the client's title replaced the agent's: %q", rec.Title)
 	}
 	for _, id := range []string{"sess-theirs", "sess-nobody", "sess-shared"} {
-		if _, text, isErr := cl.tool("name_chat", `{"chat_id":"`+id+`","title":"mine now"}`); !isErr || !strings.Contains(text, "no chat") {
+		if _, text, isErr := cl.tool("chat_rename", `{"chat_id":"`+id+`","title":"mine now"}`); !isErr || !strings.Contains(text, "no chat") {
 			t.Errorf("%s: %v %s", id, isErr, text)
 		}
 		if _, ok, _ := st.TitleRecord(ctx, id); ok {
@@ -510,16 +518,16 @@ func TestMCPNameChat(t *testing.T) {
 		}
 	}
 	// No id: the chat the call says it comes from, or a refusal asking for one.
-	if _, text, isErr := cl.tool("name_chat", `{"title":"Codex's own"}`, `{"sessionId":"sess-codex","threadId":"t"}`); isErr {
+	if _, text, isErr := cl.tool("chat_rename", `{"title":"Codex's own"}`, `{"sessionId":"sess-codex","threadId":"t"}`); isErr {
 		t.Errorf("name_chat by _meta: %s", text)
 	}
 	if rec, _, _ := st.TitleRecord(ctx, "sess-codex"); rec.Title != "Codex's own" || !rec.Manual {
 		t.Errorf("the session's chat: %+v", rec)
 	}
-	if _, text, isErr := cl.tool("name_chat", `{"title":"where"}`); !isErr || !strings.Contains(text, "give chat_id") {
+	if _, text, isErr := cl.tool("chat_rename", `{"title":"where"}`); !isErr || !strings.Contains(text, "give chat_id") {
 		t.Errorf("no chat said: %v %s", isErr, text)
 	}
-	if _, text, isErr := cl.tool("name_chat", `{"chat_id":"sess-mine","title":"   "}`); !isErr || !strings.Contains(text, "empty") {
+	if _, text, isErr := cl.tool("chat_rename", `{"chat_id":"sess-mine","title":"   "}`); !isErr || !strings.Contains(text, "empty") {
 		t.Errorf("an empty title: %v %s", isErr, text)
 	}
 }
@@ -548,7 +556,7 @@ func TestMCPAgents(t *testing.T) {
 	}
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
 
-	sc, text, isErr := cl.tool("agents", `{}`)
+	sc, text, isErr := cl.tool("agent_list", `{}`)
 	if isErr {
 		t.Fatalf("agents: %s", text)
 	}
@@ -584,7 +592,7 @@ func TestMCPAgents(t *testing.T) {
 	}
 
 	// chat_id narrows to one session.
-	sc, text, isErr = cl.tool("agents", `{"chat_id":"sess-b"}`)
+	sc, text, isErr = cl.tool("agent_list", `{"chat_id":"sess-b"}`)
 	if isErr {
 		t.Fatalf("agents chat_id: %s", text)
 	}
@@ -592,11 +600,11 @@ func TestMCPAgents(t *testing.T) {
 		t.Errorf("chat_id filter: %v", one)
 	}
 	// An unknown session is refused, not answered empty.
-	if _, text, isErr := cl.tool("agents", `{"chat_id":"sess-nope"}`); !isErr || !strings.Contains(text, "no session") {
+	if _, text, isErr := cl.tool("agent_list", `{"chat_id":"sess-nope"}`); !isErr || !strings.Contains(text, "no session") {
 		t.Errorf("unknown chat_id: %v %s", isErr, text)
 	}
 	// A bad since is a params error.
-	if _, text, isErr := cl.tool("agents", `{"since":"yesterday"}`); !isErr || !strings.Contains(text, "RFC 3339") {
+	if _, text, isErr := cl.tool("agent_list", `{"since":"yesterday"}`); !isErr || !strings.Contains(text, "RFC 3339") {
 		t.Errorf("bad since: %v %s", isErr, text)
 	}
 }
@@ -613,11 +621,11 @@ func TestMCPSessionBudget(t *testing.T) {
 	c, plain := newClient(t, st, "orch", "crush", nil)
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
 
-	// The Budgets capability gates it: ungranted, it refuses and says so.
-	if _, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Budgets"`) {
+	// The Spend class gates it: ungranted, it refuses and says so.
+	if _, text, isErr := cl.tool("session_budget", `{"chat_id":"sess-x","tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Spend"`) {
 		t.Fatalf("set_session_budget without the grant: %v %s", isErr, text)
 	}
-	if err := st.SetClientGrant(ctx, c.ID, "budgets", true); err != nil {
+	if err := st.SetClientGrant(ctx, c.ID, "spend", true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -630,7 +638,7 @@ func TestMCPSessionBudget(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if sc, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":1000}`); isErr || sc["token_budget"].(float64) != 1000 {
+	if sc, text, isErr := cl.tool("session_budget", `{"chat_id":"sess-x","tokens":1000}`); isErr || sc["token_budget"].(float64) != 1000 {
 		t.Fatalf("set_session_budget: %v %s", sc, text)
 	}
 
@@ -650,7 +658,7 @@ func TestMCPSessionBudget(t *testing.T) {
 	}
 
 	// The agents tool shows sess-x's budget and that nothing is left.
-	sc, agText, isErr := cl.tool("agents", `{}`)
+	sc, agText, isErr := cl.tool("agent_list", `{}`)
 	if isErr {
 		t.Fatalf("agents: %s", agText)
 	}
@@ -668,7 +676,7 @@ func TestMCPSessionBudget(t *testing.T) {
 	}
 
 	// Clearing it lets sess-x through again (not 429 for its budget).
-	if _, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":0}`); isErr {
+	if _, text, isErr := cl.tool("session_budget", `{"chat_id":"sess-x","tokens":0}`); isErr {
 		t.Fatalf("clear: %s", text)
 	}
 	if after, _ := send(t, url+"/v1/messages", plain, "Charm Crush/0.9", body, map[string]string{"X-Session-Id": "sess-x"}); after.StatusCode == http.StatusTooManyRequests {
@@ -676,17 +684,17 @@ func TestMCPSessionBudget(t *testing.T) {
 	}
 
 	// tokens is required, and a negative budget is rejected.
-	if _, _, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x"}`); !isErr {
+	if _, _, isErr := cl.tool("session_budget", `{"chat_id":"sess-x"}`); !isErr {
 		t.Error("set_session_budget without tokens was accepted")
 	}
-	if _, _, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":-5}`); !isErr {
+	if _, _, isErr := cl.tool("session_budget", `{"chat_id":"sess-x","tokens":-5}`); !isErr {
 		t.Error("a negative budget was accepted")
 	}
 }
 
 // open_run mints a run a whole fleet carries across keys; the gateway sums and
 // gates it there, run_usage reads it, and close_run ends it — all gated by the
-// Budgets capability, granted apart from the others.
+// Spend class, granted apart from the others.
 func TestMCPRun(t *testing.T) {
 	srv, st, url := mcpServer(t)
 	ctx := context.Background()
@@ -698,27 +706,27 @@ func TestMCPRun(t *testing.T) {
 	oc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + orchKey}
 	pc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + peerKey}
 
-	// The Budgets capability gates open_run: ungranted, it refuses.
-	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Budgets"`) {
+	// The Spend class gates open_run: ungranted, it refuses.
+	if _, text, isErr := oc.tool("run_open", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Spend"`) {
 		t.Fatalf("open_run without the grant: %v %s", isErr, text)
 	}
-	// Another capability is a different grant: granting Bindings alone does not
+	// Another capability is a different grant: granting Models alone does not
 	// unlock budgeting — the whole point of a capability per thing.
-	if err := st.SetClientGrant(ctx, orch.ID, "bindings", true); err != nil {
+	if err := st.SetClientGrant(ctx, orch.ID, "models", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Budgets"`) {
-		t.Fatalf("open_run with only Bindings granted: %v %s", isErr, text)
+	if _, text, isErr := oc.tool("run_open", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Spend"`) {
+		t.Fatalf("open_run with only Models granted: %v %s", isErr, text)
 	}
-	if err := st.SetClientGrant(ctx, orch.ID, "budgets", true); err != nil {
+	if err := st.SetClientGrant(ctx, orch.ID, "spend", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetClientGrant(ctx, peer.ID, "budgets", true); err != nil {
+	if err := st.SetClientGrant(ctx, peer.ID, "spend", true); err != nil {
 		t.Fatal(err)
 	}
 
 	// Open a run with a 1000-token budget; it returns a minted token.
-	sc, text, isErr := oc.tool("open_run", `{"tokens":1000}`)
+	sc, text, isErr := oc.tool("run_open", `{"tokens":1000}`)
 	if isErr || sc["token_budget"].(float64) != 1000 {
 		t.Fatalf("open_run: %v %s", sc, text)
 	}
@@ -798,12 +806,12 @@ func TestMCPRun(t *testing.T) {
 	}
 
 	// A peer cannot budget a run it did not open, even with Budgets granted.
-	if _, ptext, isErr := pc.tool("set_run_budget", `{"run":"`+token+`","tokens":1}`); !isErr || !strings.Contains(ptext, "no open run of yours") {
+	if _, ptext, isErr := pc.tool("run_budget", `{"run":"`+token+`","tokens":1}`); !isErr || !strings.Contains(ptext, "no open run of yours") {
 		t.Errorf("peer set_run_budget: %v %s", isErr, ptext)
 	}
 
 	// Closing the run stops the gate: the peer's request, same token, goes through.
-	if _, ctext, isErr := oc.tool("close_run", `{"run":"`+token+`"}`); isErr {
+	if _, ctext, isErr := oc.tool("run_close", `{"run":"`+token+`"}`); isErr {
 		t.Fatalf("close_run: %s", ctext)
 	}
 	if r5, _ := send(t, url+"/v1/messages", peerKey, "Charm Crush/0.9", body, map[string]string{api.HeaderRun: token}); r5.StatusCode == http.StatusTooManyRequests {
@@ -821,12 +829,100 @@ func TestMCPCustomClientsChat(t *testing.T) {
 		ConversationID: "ses_sdk1", Model: "claude-sonnet-5", InputTokens: 1}); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SetClientGrant(ctx, c.ID, "chats", true); err != nil {
+		t.Fatal(err)
+	}
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
-	if _, text, isErr := cl.tool("name_chat", `{"title":"From the SDK"}`, `{}`, "X-Session-Id", "ses_sdk1"); isErr {
-		t.Fatalf("name_chat by the header: %s", text)
+	if _, text, isErr := cl.tool("chat_rename", `{"title":"From the SDK"}`, `{}`, "X-Session-Id", "ses_sdk1"); isErr {
+		t.Fatalf("chat_rename by the header: %s", text)
 	}
 	if rec, _, _ := st.TitleRecord(ctx, "ses_sdk1"); rec.Title != "From the SDK" {
 		t.Errorf("the chat: %+v", rec)
+	}
+}
+
+// model_mode, the preference toggles and run_list: each write gated by its
+// class, model_mode only for a custom client, the toggles persisted on the
+// client, and run_list returning the runs this client opened.
+func TestMCPClientSettingsAndRuns(t *testing.T) {
+	_, st, url := mcpServer(t)
+	ctx := context.Background()
+
+	// A typed client: model_mode is refused whatever the grant, its mode being
+	// its type's, not the agent's to change.
+	typed, typedKey := newClient(t, st, "crush-box", "crush", nil)
+	tc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + typedKey}
+	if _, text, isErr := tc.tool("model_mode", `{"mode":"direct"}`); !isErr || !strings.Contains(text, `not granted "Models"`) {
+		t.Fatalf("model_mode without the grant: %v %s", isErr, text)
+	}
+	if err := st.SetClientGrant(ctx, typed.ID, "models", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, text, isErr := tc.tool("model_mode", `{"mode":"direct"}`); !isErr || !strings.Contains(text, "set by its type") {
+		t.Fatalf("model_mode on a typed client: %v %s", isErr, text)
+	}
+
+	// A custom client: model_mode switches binding↔direct and the store keeps it.
+	c, plain := newClient(t, st, "sdk", "custom", nil)
+	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
+	for _, ca := range []string{"models", "prefs", "spend"} {
+		if err := st.SetClientGrant(ctx, c.ID, ca, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sc, text, isErr := cl.tool("model_mode", `{"mode":"direct"}`); isErr || sc["mode"] != "direct" {
+		t.Fatalf("model_mode direct: %v %s", sc, text)
+	}
+	if got, _ := st.Client(ctx, c.ID); got.Mode != clients.Direct {
+		t.Errorf("mode not switched in the store: %q", got.Mode)
+	}
+	if _, _, isErr := cl.tool("model_mode", `{"mode":"sideways"}`); !isErr {
+		t.Error("an unknown mode was accepted")
+	}
+
+	// The preference toggles (Preferences), persisted on the client.
+	if _, text, isErr := cl.tool("pref_image_fit", `{"enabled":true}`); isErr {
+		t.Fatalf("pref_image_fit: %s", text)
+	}
+	if _, text, isErr := cl.tool("pref_chat_naming", `{"enabled":false}`); isErr {
+		t.Fatalf("pref_chat_naming: %s", text)
+	}
+	if got, _ := st.Client(ctx, c.ID); !got.FitImages || got.NameChats {
+		t.Errorf("preferences not persisted: fit=%v name=%v", got.FitImages, got.NameChats)
+	}
+	// enabled is required: a missing value is an error, not a silent off.
+	if _, _, isErr := cl.tool("pref_image_fit", `{}`); !isErr {
+		t.Error("pref_image_fit with no enabled was accepted")
+	}
+
+	// run_list is a free read: the runs this client opened, with the budgeted
+	// one's ceiling and the ungated one at zero.
+	if _, _, isErr := cl.tool("run_open", `{"tokens":500}`); isErr {
+		t.Fatal("run_open with a budget")
+	}
+	if _, _, isErr := cl.tool("run_open", `{}`); isErr {
+		t.Fatal("run_open with no budget")
+	}
+	sc, text, isErr := cl.tool("run_list", `{}`)
+	if isErr {
+		t.Fatalf("run_list: %s", text)
+	}
+	runs := sc["runs"].([]any)
+	if len(runs) != 2 {
+		t.Fatalf("run_list returned %d runs, want 2: %v", len(runs), runs)
+	}
+	var budgeted bool
+	for _, r := range runs {
+		m := r.(map[string]any)
+		if !strings.HasPrefix(m["run"].(string), "run_") {
+			t.Errorf("a run without a minted token: %v", m)
+		}
+		if m["token_budget"].(float64) == 500 {
+			budgeted = true
+		}
+	}
+	if !budgeted {
+		t.Errorf("run_list did not report the 500-token budget: %v", runs)
 	}
 }
 
@@ -858,14 +954,14 @@ func TestMCPAdminSwitchAndFiles(t *testing.T) {
 		return cap{}, false
 	}
 	_, body := call(t, base, http.MethodGet, "/admin/clients/"+c.ID, "", ck)
-	if ca, ok := granted(body, "bindings"); !ok || ca.Label != "Bindings" || ca.Granted {
+	if ca, ok := granted(body, "models"); !ok || ca.Label != "Models" || ca.Granted {
 		t.Errorf("a new client's authorization: %+v (found %v)", ca, ok)
 	}
-	status, body := call(t, base, http.MethodPost, "/admin/clients/"+c.ID+"/grant", `{"capability":"bindings","enabled":true}`, ck)
-	if ca, _ := granted(body, "bindings"); status != http.StatusOK || !ca.Granted {
+	status, body := call(t, base, http.MethodPost, "/admin/clients/"+c.ID+"/grant", `{"capability":"models","enabled":true}`, ck)
+	if ca, _ := granted(body, "models"); status != http.StatusOK || !ca.Granted {
 		t.Fatalf("grant on: %d %s", status, body)
 	}
-	if k, _ := st.Key(context.Background(), c.ID); !k.MayAgent("bindings") {
+	if k, _ := st.Key(context.Background(), c.ID); !k.MayAgent("models") {
 		t.Error("the key does not carry the grant")
 	}
 	if status, _ := call(t, base, http.MethodPost, "/admin/clients/"+c.ID+"/grant", `{"enabled":true}`, ck); status != http.StatusBadRequest {

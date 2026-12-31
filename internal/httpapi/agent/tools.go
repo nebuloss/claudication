@@ -27,8 +27,8 @@ const perChat = "A model name serves every chat of this client, on every machine
 	"ctrl+l in crush, /models in opencode — and leave this alone."
 
 // bindingSchema is a binding's two forms, as a tool takes them.
-const bindingProps = `"model": {"type": "string", "description": "A real model id from list_models, where it lists models, e.g. claude-opus-5-5 or gpt-6.1-sol. Give this or follows, not both."},
-    "follows": {"type": "string", "description": "A model family from list_models, where it lists families, e.g. claude:opus, claude:sonnet, openai:sol. Give this or model, not both."}`
+const bindingProps = `"model": {"type": "string", "description": "A real model id from model_list, where it lists models, e.g. claude-opus-5-5 or gpt-6.1-sol. Give this or follows, not both."},
+    "follows": {"type": "string", "description": "A model family from model_list, where it lists families, e.g. claude:opus, claude:sonnet, openai:sol. Give this or model, not both."}`
 
 func (a *Agent) tools() []mcp.Tool {
 	return []mcp.Tool{
@@ -66,7 +66,7 @@ func (a *Agent) tools() []mcp.Tool {
 			Call: a.usage,
 		},
 		{
-			Name: "list_models", Title: "Models this client may use", ReadOnly: true,
+			Name: "model_list", Title: "Models this client may use", ReadOnly: true,
 			Description: "What this client's model names may be bound to now, with each one's context window, " +
 				"output limit, effort levels and whether it takes images. Where the gateway offers a provider's " +
 				"models by family (the operator's choice, and the default), each family once (follows claude:opus, " +
@@ -74,8 +74,8 @@ func (a *Agent) tools() []mcp.Tool {
 				"the operator set it to, its limits the smallest of the versions that may serve it; otherwise " +
 				"each real model. Only what an account connected to the gateway serves now and the " +
 				"operator allows this client (on its Models page) is listed: the agent can only switch to allowed " +
-				"models. So any model here is a valid model, and any follows a valid follows, for bind_model and " +
-				"add_model. Changes nothing.",
+				"models. So any model here is a valid model, and any follows a valid follows, for model_bind and " +
+				"model_add. Changes nothing.",
 			InputSchema: json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
 			Call:        a.listModels,
 		},
@@ -91,16 +91,16 @@ func (a *Agent) tools() []mcp.Tool {
 			Call:        a.client,
 		},
 		{
-			Name: "chats", Title: "This client's recent chats", ReadOnly: true,
+			Name: "chat_list", Title: "This client's recent chats", ReadOnly: true,
 			Description: "This client's chats over the last week, most recent first: each one's id, the title the " +
-				"gateway shows for it, when it was last active, and its requests and models. The id is what name_chat " +
+				"gateway shows for it, when it was last active, and its requests and models. The id is what chat_rename " +
 				"takes. The chat this call comes from is marked current when the client says which it is (Codex " +
 				"does); otherwise the most recently active one is usually it. Changes nothing.",
 			InputSchema: json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
 			Call:        a.chats,
 		},
 		{
-			Name: "agents", Title: "This client's sessions and their cost", ReadOnly: true,
+			Name: "agent_list", Title: "This client's sessions and their cost", ReadOnly: true,
 			Description: "This client's sessions (its chats) over the last week, most recently active first — for an " +
 				"orchestrator running a fleet, each one a managed agent: its id and title, when it was last active, its " +
 				"requests, and — the point of this tool — its tokens broken down by model, so you can see which agent on " +
@@ -110,13 +110,13 @@ func (a *Agent) tools() []mcp.Tool {
 				"once under \"key\": this client's single key's token budget and what the whole fleet has spent of it in " +
 				"the budget window, since every session here draws on the same key — so stopping one agent frees budget " +
 				"for the others. open_now and the key budget are the key's, not per session. A session given its own " +
-				"ceiling with set_session_budget shows that budget and what is left beside it, and the gateway enforces " +
+				"ceiling with session_budget shows that budget and what is left beside it, and the gateway enforces " +
 				"it. For how full the provider subscriptions are, use usage. Changes nothing.",
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
     "since": {"type": "string", "format": "date-time", "description": "Count each session's tokens from this moment, e.g. when a run began: 2026-12-14T09:30:00Z. Default: the last week."},
-    "chat_id": {"type": "string", "description": "Only this session, by its id from the chats or agents tool. Default: every session."}
+    "chat_id": {"type": "string", "description": "Only this session, by its id from the chat_list or agent_list tool. Default: every session."}
   },
   "additionalProperties": false
 }`),
@@ -124,19 +124,19 @@ func (a *Agent) tools() []mcp.Tool {
 		},
 		{
 			Name: "run_usage", Title: "A run's cost across its fleet", ReadOnly: true,
-			Description: "The spend of a run you opened with open_run, by its token — a fleet of agents an orchestrator " +
+			Description: "The spend of a run you opened with run_open, by its token — a fleet of agents an orchestrator " +
 				"summoned, which unlike this client's own sessions (agents) may span several machines and keys. It is " +
 				"summed across every key and machine whose requests carry the run's token: tokens broken down by agent " +
 				"(the X-Claudication-Agent label each was given) and by model, so you see which agent on which box is " +
 				"spending. With since (an RFC 3339 time, such as when the run began) the breakdown is counted from then; " +
-				"without it, the last week. When the run has a budget (open_run or set_run_budget), its ceiling, what the " +
+				"without it, the last week. When the run has a budget (run_open or run_budget), its ceiling, what the " +
 				"whole run has spent in the last " + limits.BudgetWindow.String() + " and what is left are reported too. " +
 				"You see the whole run only for a run you opened; for any other token you see only your own key's part of " +
 				"it. Changes nothing.",
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "run": {"type": "string", "description": "The run token from open_run."},
+    "run": {"type": "string", "description": "The run token from run_open."},
     "since": {"type": "string", "format": "date-time", "description": "Count the run's tokens from this moment, e.g. when it began: 2026-12-14T09:30:00Z. Default: the last week."}
   },
   "required": ["run"],
@@ -145,31 +145,40 @@ func (a *Agent) tools() []mcp.Tool {
 			Call: a.runUsage,
 		},
 		{
-			Name: "name_chat", Title: "Name a chat",
-			Description: "Sets the title the gateway shows for one of this client's chats — in its admin UI's chat " +
+			Name: "run_list", Title: "The runs you have open", ReadOnly: true,
+			Description: "The runs this client has open (run_open), each with its token, its budget (0 when it groups " +
+				"but is not gated), what it has spent in the last " + limits.BudgetWindow.String() + " and what is left, " +
+				"and when it opened — so an orchestrator finds the runs it is driving without having kept their tokens. " +
+				"Only runs this client opened. Runs are held in memory, so a gateway restart clears them. Changes nothing.",
+			InputSchema: json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
+			Call:        a.runList,
+		},
+		{
+			Name: "chat_rename", Title: "Name a chat",
+			Description: grantNeeded("chats") + "Sets the title the gateway shows for one of this client's chats — in its admin UI's chat " +
 				"list and request log — as an administrator's rename does: it replaces the title the client gave " +
 				"the chat itself (Claude Code, crush and opencode name their chats) or the gateway generated, and " +
 				"neither renames it after. It does not rename the chat inside the client. chat_id is an id from the " +
-				"chats tool; without it, the chat this call comes from, when the client says which (Codex does; " +
+				"chat_list tool; without it, the chat this call comes from, when the client says which (Codex does; " +
 				"Claude Code, crush and opencode do not, so give the id).",
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
     "title": {"type": "string", "minLength": 1, "maxLength": 120, "description": "The chat's new title: a few words, at most 120 characters."},
-    "chat_id": {"type": "string", "description": "The chat's id, from the chats tool. Optional when the client says which chat this call comes from."}
+    "chat_id": {"type": "string", "description": "The chat's id, from the chat_list tool. Optional when the client says which chat this call comes from."}
   },
   "required": ["title"],
   "additionalProperties": false
 }`),
-			Call: a.nameChat,
+			Call: a.need("chats", "chat_rename", a.renameChat),
 		},
 		{
-			Name: "bind_model", Title: "Switch a model name", Destructive: true,
-			Description: grantNeeded("bindings") + "Binds one of this client's model names (from the client tool) to another model " +
-				"or moving target from list_models; only what list_models offers is accepted — the models the operator " +
+			Name: "model_bind", Title: "Switch a model name", Destructive: true,
+			Description: grantNeeded("models") + "Binds one of this client's model names (from the client tool) to another model " +
+				"or moving target from model_list; only what model_list offers is accepted — the models the operator " +
 				"allows this client, so the agent can only switch to allowed models. " + perChat +
 				" The client reads a model's limits from its configuration file, so after binding a name to a model " +
-				"with another context window or effort levels, run update_config to catch the file up.",
+				"with another context window or effort levels, run config_update to catch the file up.",
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -179,15 +188,15 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["name"],
   "additionalProperties": false
 }`),
-			Call: a.need("bindings", "bind_model", a.bindModel),
+			Call: a.need("models", "model_bind", a.bindModel),
 		},
 		{
-			Name: "add_model", Title: "Add a model name",
-			Description: grantNeeded("names") + "Gives this client a model name of its own beside its type's, bound to a model " +
-				"or moving target from list_models, which are the models the operator allows this client (the newest " +
+			Name: "model_add", Title: "Add a model name",
+			Description: grantNeeded("models") + "Gives this client a model name of its own beside its type's, bound to a model " +
+				"or moving target from model_list, which are the models the operator allows this client (the newest " +
 				"Claude Opus when neither is given), for its model " +
 				"picker to list — only on a type that takes them (the client tool says). The client lists it once its " +
-				"configuration is updated: run update_config after. " + perChat,
+				"configuration is updated: run config_update after. " + perChat,
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -197,13 +206,13 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["name"],
   "additionalProperties": false
 }`),
-			Call: a.need("names", "add_model", a.addModel),
+			Call: a.need("models", "model_add", a.addModel),
 		},
 		{
-			Name: "remove_model", Title: "Remove a model name", Destructive: true,
-			Description: grantNeeded("names") + "Takes away a model name that was added to this client (add_model, or on its " +
+			Name: "model_remove", Title: "Remove a model name", Destructive: true,
+			Description: grantNeeded("models") + "Takes away a model name that was added to this client (model_add, or on its " +
 				"page); its type's own names stay. A chat still asking for the name is refused from its next " +
-				"request. Run update_config after, so the client's picker stops listing it.",
+				"request. Run config_update after, so the client's picker stops listing it.",
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -212,10 +221,27 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["name"],
   "additionalProperties": false
 }`),
-			Call: a.need("names", "remove_model", a.removeModel),
+			Call: a.need("models", "model_remove", a.removeModel),
 		},
 		{
-			Name: "update_config", Title: "Update this client's configuration",
+			Name: "model_mode", Title: "Switch naming mode", Destructive: true,
+			Description: grantNeeded("models") + "Switches how this client names models: **binding**, its own names (the ones " +
+				"model_bind, model_add and model_remove act on), each served by what it is bound to; or **direct**, real " +
+				"model ids less the ones the operator switched off for it. Only a custom client has the choice — a typed " +
+				"client always uses its type's names, and this refuses for one. Switching keeps both sets stored, so it is " +
+				"reversible. Run config_update after so the client's files match.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "mode": {"type": "string", "enum": ["binding", "direct"], "description": "binding: its own names. direct: real model ids it is allowed."}
+  },
+  "required": ["mode"],
+  "additionalProperties": false
+}`),
+			Call: a.need("models", "model_mode", a.setMode),
+		},
+		{
+			Name: "config_update", Title: "Update this client's configuration",
 			Description: grantNeeded("config") + "Makes the one-line command that rewrites this client's configuration files " +
 				"on a machine already set up with it: its model names, what each serves and each one's limits. The " +
 				"command is the admin page's Update config: it carries no key and keeps the key on the machine, " +
@@ -232,39 +258,39 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["platform"],
   "additionalProperties": false
 }`),
-			Call: a.need("config", "update_config", a.updateConfig),
+			Call: a.need("config", "config_update", a.updateConfig),
 		},
 		{
-			Name: "set_session_budget", Title: "Budget one session", Destructive: true,
-			Description: grantNeeded("budgets") + "Sets a token budget on **one session** of this client — one chat, by its id from the " +
-				"agents or chats tool — so the gateway refuses that session's next request once it has spent that many " +
+			Name: "session_budget", Title: "Budget one session", Destructive: true,
+			Description: grantNeeded("spend") + "Sets a token budget on **one session** of this client — one chat, by its id from the " +
+				"agent_list or chat_list tool — so the gateway refuses that session's next request once it has spent that many " +
 				"tokens in the last " + limits.BudgetWindow.String() + ", with the same rate-limit error the key budget gives. For an orchestrator: a " +
 				"ceiling on one agent it manages, while the key's own budget still bounds the whole fleet. tokens is the " +
 				"budget; 0 clears it. Takes effect from the session's next request; a session already over it is refused " +
 				"at once. Budgets are held in memory and cleared if the gateway restarts, so set them again then. See the " +
-				"agents tool for each session's budget and what is left.",
+				"agent_list tool for each session's budget and what is left.",
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "chat_id": {"type": "string", "description": "The session to budget, by its id from the agents or chats tool. Optional only when the client says which chat this call comes from (Codex does; Claude Code does not)."},
+    "chat_id": {"type": "string", "description": "The session to budget, by its id from the agent_list or chat_list tool. Optional only when the client says which chat this call comes from (Codex does; Claude Code does not)."},
     "tokens": {"type": "integer", "minimum": 0, "description": "The session's token budget over the last 24 hours, counted like the key budget (input + output + cache). 0 clears it."}
   },
   "required": ["tokens"],
   "additionalProperties": false
 }`),
-			Call: a.need("budgets", "set_session_budget", a.setSessionBudget),
+			Call: a.need("spend", "session_budget", a.setSessionBudget),
 		},
 		{
-			Name: "open_run", Title: "Open a run", Destructive: true,
-			Description: grantNeeded("budgets") + "Opens a **run**: one budgeted group for a whole fleet of agents you are about to " +
+			Name: "run_open", Title: "Open a run", Destructive: true,
+			Description: grantNeeded("spend") + "Opens a **run**: one budgeted group for a whole fleet of agents you are about to " +
 				"summon, including peers on other machines under their own keys — which neither the key budget nor a " +
 				"session budget can span. Returns an unguessable run token. Give each agent you summon that token as the " +
 				"header " + api.HeaderRun + " (in Claude Code, ANTHROPIC_CUSTOM_HEADERS set in its env or settings before " +
 				"launch, inherited by its subagents) and a distinct " + api.HeaderAgent + " label; every instance carrying " +
 				"the same token is one run, and the gateway sums — and, with a budget, gates — their combined spend across " +
 				"all of them. tokens is an optional budget for the whole run over the last " + limits.BudgetWindow.String() +
-				" (0 or omitted opens it ungated; set or change it later with set_run_budget). Held in memory and cleared " +
-				"if the gateway restarts; close it with close_run when the run ends, and read it with run_usage.",
+				" (0 or omitted opens it ungated; set or change it later with run_budget). Held in memory and cleared " +
+				"if the gateway restarts; close it with run_close when the run ends, and read it with run_usage.",
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -272,11 +298,11 @@ func (a *Agent) tools() []mcp.Tool {
   },
   "additionalProperties": false
 }`),
-			Call: a.need("budgets", "open_run", a.openRun),
+			Call: a.need("spend", "run_open", a.openRun),
 		},
 		{
-			Name: "set_run_budget", Title: "Budget a run", Destructive: true,
-			Description: grantNeeded("budgets") + "Sets or changes the token budget on a run you opened (open_run), by its token, so " +
+			Name: "run_budget", Title: "Budget a run", Destructive: true,
+			Description: grantNeeded("spend") + "Sets or changes the token budget on a run you opened (run_open), by its token, so " +
 				"the gateway refuses the run's next request — on any of the keys that carry it — once the run has spent " +
 				"that many tokens in the last " + limits.BudgetWindow.String() + ", with the same rate-limit error the key " +
 				"budget gives. tokens is the budget; 0 clears it (the run stays open and still groups). Only a run you " +
@@ -284,28 +310,60 @@ func (a *Agent) tools() []mcp.Tool {
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "run": {"type": "string", "description": "The run token from open_run."},
+    "run": {"type": "string", "description": "The run token from run_open."},
     "tokens": {"type": "integer", "minimum": 0, "description": "The run's token budget over the last 24 hours, counted like the key budget. 0 clears it."}
   },
   "required": ["run", "tokens"],
   "additionalProperties": false
 }`),
-			Call: a.need("budgets", "set_run_budget", a.setRunBudget),
+			Call: a.need("spend", "run_budget", a.setRunBudget),
 		},
 		{
-			Name: "close_run", Title: "Close a run", Destructive: true,
-			Description: grantNeeded("budgets") + "Closes a run you opened (open_run), by its token: its budget stops being enforced " +
+			Name: "run_close", Title: "Close a run", Destructive: true,
+			Description: grantNeeded("spend") + "Closes a run you opened (run_open), by its token: its budget stops being enforced " +
 				"and later requests carrying the token are no longer grouped into it. The spend already recorded stays, so " +
 				"run_usage still reads it. Only a run you opened.",
 			InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "run": {"type": "string", "description": "The run token from open_run."}
+    "run": {"type": "string", "description": "The run token from run_open."}
   },
   "required": ["run"],
   "additionalProperties": false
 }`),
-			Call: a.need("budgets", "close_run", a.closeRun),
+			Call: a.need("spend", "run_close", a.closeRun),
+		},
+		{
+			Name: "pref_chat_naming", Title: "Toggle chat naming", Destructive: true,
+			Description: grantNeeded("prefs") + "Turns on or off whether the gateway names this client's chats — the title it " +
+				"asks the chat's own model for, under this client's key, when the client does not name its own chats. Off, the " +
+				"gateway names none and spends nothing on it; a title an operator or chat_rename set stays. Matters only for a " +
+				"type whose chats the gateway names (the client tool says); a type that names its own is unaffected.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "enabled": {"type": "boolean", "description": "true to let the gateway name this client's chats, false to stop."}
+  },
+  "required": ["enabled"],
+  "additionalProperties": false
+}`),
+			Call: a.need("prefs", "pref_chat_naming", a.setChatNaming),
+		},
+		{
+			Name: "pref_image_fit", Title: "Toggle image fit", Destructive: true,
+			Description: grantNeeded("prefs") + "Turns on or off image-fit: when a request of this client carries more than 20 " +
+				"images, each over 2000 px is downscaled so Claude does not refuse it (it refuses a request over 20 images with " +
+				"any above that size). Off, images go up byte for byte. It changes only what a Claude request over the limit " +
+				"sends; everything else is untouched.",
+			InputSchema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "enabled": {"type": "boolean", "description": "true to shrink oversize images on requests carrying more than 20, false to send them as-is."}
+  },
+  "required": ["enabled"],
+  "additionalProperties": false
+}`),
+			Call: a.need("prefs", "pref_image_fit", a.setImageFit),
 		},
 	}
 }
@@ -484,7 +542,7 @@ func (a *Agent) listModels(ctx context.Context, _ json.RawMessage) (any, error) 
 		out["note"] = "This client names real models: it asks for any of these ids by itself, and has no names to bind. " +
 			"A family's id (claude-opus) is served by the newest version of it the serving account has."
 	} else {
-		out["note"] = "Bind a name with bind_model to a family (its follows) or to a model (its id), as listed. Which " +
+		out["note"] = "Bind a name with model_bind to a family (its follows) or to a model (its id), as listed. Which " +
 			"version a family serves is the gateway's: the newest the serving account has, or one the operator set. " + perChat
 	}
 	return out, nil
@@ -564,12 +622,12 @@ func (a *Agent) client(ctx context.Context, _ json.RawMessage) (any, error) {
 		out["added_names_hint"] = t.ExtraHint
 	}
 	if c.Mode == clients.Direct {
-		out["note"] = "This client is in direct mode: it asks for real model ids (list_models), and its names are kept but unused."
+		out["note"] = "This client is in direct mode: it asks for real model ids (model_list), and its names are kept but unused."
 	}
 	return out, nil
 }
 
-// chatWindow is how far back the chats tool reads.
+// chatWindow is how far back the chat_list tool reads.
 const chatWindow = 7 * 24 * time.Hour
 
 func (a *Agent) chats(ctx context.Context, _ json.RawMessage) (any, error) {
@@ -605,14 +663,14 @@ func (a *Agent) chats(ctx context.Context, _ json.RawMessage) (any, error) {
 		e := chat{ID: ch.ID, Title: ch.Title, Last: ch.Last.UTC().Format(time.RFC3339), Requests: ch.Requests,
 			Models: ch.Models, Current: ch.ID == current}
 		if ch.TitleManual {
-			e.Named = "by hand (an administrator, or name_chat)"
+			e.Named = "by hand (an administrator, or chat_rename)"
 		}
 		out = append(out, e)
 	}
 	return map[string]any{"chats": out, "current": current}, nil
 }
 
-// agentsPage is the most sessions the agents tool lists at once, most
+// agentsPage is the most sessions the agent_list tool lists at once, most
 // recently active first — enough for a sizeable fleet, bounded so the context
 // and model lookups stay cheap on a between-steps poll.
 const agentsPage = 50
@@ -644,7 +702,7 @@ func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
 		return nil, mcp.Refuse("this gateway keeps no request history, so it has no sessions to list")
 	}
 	// Each session this key owns, with its title, context and totals, as the
-	// chats tool reads them — scoped to this client's key.
+	// chat_list tool reads them — scoped to this client's key.
 	rep, err := a.d.Store.ChatsIn(ctx, since, store.MaxChatsPage, store.UsageScope{KeyID: c.ID})
 	if err != nil {
 		return nil, err
@@ -662,7 +720,7 @@ func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
 	}
 
 	// Most recently active first: the agents an orchestrator is running now,
-	// not the ones that cost the most (the chats tool's order).
+	// not the ones that cost the most (the chat_list tool's order).
 	sort.SliceStable(rep.Chats, func(i, j int) bool { return rep.Chats[i].Last.After(rep.Chats[j].Last) })
 
 	current := conversation(ctx)
@@ -694,7 +752,7 @@ func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
 		Tokens   tokenKinds        `json:"tokens"`
 		Context  store.ChatContext `json:"context"`
 		ByModel  []modelSpend      `json:"by_model"`
-		// Budget is this session's own ceiling, when set_session_budget set one:
+		// Budget is this session's own ceiling, when session_budget set one:
 		// token_budget, budget_hours, and (when readable) spent_in_window and
 		// left. Absent when the session has no budget of its own.
 		Budget map[string]any `json:"budget,omitempty"`
@@ -715,7 +773,7 @@ func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
 			Context: ch.Context, ByModel: []modelSpend{},
 		}
 		if ch.TitleManual {
-			e.Named = "by hand (an administrator, or name_chat)"
+			e.Named = "by hand (an administrator, or chat_rename)"
 		}
 		for _, m := range byChat[ch.ID] {
 			cache := m.CacheReadTokens + m.CacheWriteTokens
@@ -731,7 +789,7 @@ func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
 			e.Tokens.Reasoning += m.ReasoningTokens
 			e.Tokens.Total += total
 		}
-		// Its own budget, when one was set for it (set_session_budget) — the
+		// Its own budget, when one was set for it (session_budget) — the
 		// ceiling and, read from the same tracker the gateway enforces against,
 		// what is spent in the window and what is left.
 		if bud := a.d.SessionBudgets.Budget(c.ID, ch.ID); bud > 0 {
@@ -745,7 +803,7 @@ func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
 		agents = append(agents, e)
 	}
 	if wanted != "" && len(agents) == 0 {
-		return nil, mcp.Refuse("no session " + wanted + " of this client's in that window; the chats tool lists them")
+		return nil, mcp.Refuse("no session " + wanted + " of this client's in that window; the chat_list tool lists them")
 	}
 
 	// The ceiling they share: the key's budget-window spend and limit, read
@@ -786,46 +844,41 @@ func (a *Agent) agents(ctx context.Context, args json.RawMessage) (any, error) {
 	return out, nil
 }
 
-func (a *Agent) nameChat(ctx context.Context, args json.RawMessage) (any, error) {
+func (a *Agent) renameChat(ctx context.Context, c store.Client, args json.RawMessage) (any, string, string, error) {
 	var in struct {
 		Title  string `json:"title"`
 		ChatID string `json:"chat_id"`
 	}
 	if err := decode(args, &in); err != nil {
-		return nil, err
-	}
-	c, err := a.self(ctx)
-	if err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
-		return nil, &mcp.ParamsError{Message: "a title cannot be empty"}
+		return nil, "", "", &mcp.ParamsError{Message: "a title cannot be empty"}
 	}
 	id := strings.TrimSpace(in.ChatID)
 	if id == "" {
 		if id = conversation(ctx); id == "" {
-			return nil, mcp.Refuse("this client does not say which chat a call comes from: give chat_id, from the chats tool")
+			return nil, "", "", mcp.Refuse("this client does not say which chat a call comes from: give chat_id, from the chat_list tool")
 		}
 	}
 	if !a.d.Config.Usage.Enabled() {
-		return nil, mcp.Refuse("this gateway keeps no request history, so it cannot tell whose chat that is")
+		return nil, id, "", mcp.Refuse("this gateway keeps no request history, so it cannot tell whose chat that is")
 	}
 	// Only a chat this client took part in: an id is a client's own, and one
 	// of another client's is answered as one that does not exist.
 	ok, err := a.d.Store.ChatOfKey(ctx, id, c.ID)
 	if err != nil {
-		return nil, err
+		return nil, id, "", err
 	}
 	if !ok {
-		return nil, mcp.Refuse("no chat " + id + " of this client's; the chats tool lists them")
+		return nil, id, "", mcp.Refuse("no chat " + id + " of this client's; the chat_list tool lists them")
 	}
 	stored, err := a.d.Store.SetManualTitle(ctx, id, title)
 	if err != nil {
-		return nil, err
+		return nil, "", "", refusal(err)
 	}
-	a.d.Log.Info("chat named by its client's agent", "client", c.ID, "chat", id, "ip", callOf(ctx).ip)
-	return map[string]any{"chat_id": id, "title": stored}, nil
+	return map[string]any{"chat_id": id, "title": stored}, "", "", nil
 }
 
 // ── manage ──────────────────────────────────────────────────────────────────
@@ -834,13 +887,12 @@ func (a *Agent) nameChat(ctx context.Context, args json.RawMessage) (any, error)
 // the name and model the audit row shows.
 type manageCall func(ctx context.Context, c store.Client, args json.RawMessage) (out any, name, model string, err error)
 
-// need is a write tool gated on one MCP capability (internal/service/clients,
-// Capabilities): refused unless the operator has granted the client that
-// capability, and every call, refused or not, logged and filed in the request
-// log. A capability is finer than a single manage switch so an operator grants
-// exactly what a client's agent needs — a run's orchestrator can be let budget
-// (Budgets) without being let rewrite the client's models (Bindings, Names) or
-// its config (Config).
+// need is a write tool gated on one MCP class (internal/service/clients,
+// Capabilities): refused unless the operator has granted the client that class,
+// and every call, refused or not, logged and filed in the request log. A grant
+// is a class, not a tool, so an operator grants exactly what a client's agent
+// needs — a run's orchestrator can be let into Spend without being let rewrite
+// the client's models (Models) or its config (Config).
 func (a *Agent) need(capability, tool string, run manageCall) func(context.Context, json.RawMessage) (any, error) {
 	return func(ctx context.Context, args json.RawMessage) (any, error) {
 		c, err := a.self(ctx)
@@ -948,7 +1000,7 @@ func binding(model, follows string) (store.Binding, error) {
 	case b.Model != "" && b.Follows != "":
 		return b, &mcp.ParamsError{Message: "give model or follows, not both"}
 	case b.Follows != "" && !b.Follows.Valid():
-		return b, mcp.Refuse("no family " + string(b.Follows) + "; list_models lists them")
+		return b, mcp.Refuse("no family " + string(b.Follows) + "; model_list lists them")
 	}
 	// A family given by its id (claude-opus) is bound as the family.
 	return modelsvc.Normal(b), nil
@@ -960,7 +1012,7 @@ func binding(model, follows string) (store.Binding, error) {
 func (a *Agent) available(ctx context.Context, c store.Client, b store.Binding) (string, error) {
 	choice, why := a.d.Models.Bindable(ctx, c.ModelsOff, b)
 	if why != "" {
-		return "", mcp.Refuse(choice.Title + " is not available to this client: " + why + "; list_models lists what is")
+		return "", mcp.Refuse(choice.Title + " is not available to this client: " + why + "; model_list lists what is")
 	}
 	return choice.Serving, nil
 }
@@ -1017,7 +1069,7 @@ func (a *Agent) bindModel(ctx context.Context, c store.Client, args json.RawMess
 	return map[string]any{
 		"name": sl.Name, "bound_model": b.Model, "bound_follows": b.Follows, "serving": serving,
 		"note": "Every chat of this client asking for " + sl.Name + " is served by " + serving +
-			" from its next request. If its context window or effort levels differ from the last model's, run update_config.",
+			" from its next request. If its context window or effort levels differ from the last model's, run config_update.",
 	}, sl.Name, serving, nil
 }
 
@@ -1040,7 +1092,7 @@ func (a *Agent) addModel(ctx context.Context, c store.Client, args json.RawMessa
 	b, choice, why := a.d.Models.NewSlot(ctx, c.ModelsOff, b)
 	if why != "" {
 		return nil, name, b.Model + string(b.Follows),
-			mcp.Refuse(choice.Title + " is not available to this client: " + why + "; list_models lists what is")
+			mcp.Refuse(choice.Title + " is not available to this client: " + why + "; model_list lists what is")
 	}
 	serving := choice.Serving
 	if err := a.d.Store.AddSlot(ctx, c.ID, name, b); err != nil {
@@ -1048,7 +1100,7 @@ func (a *Agent) addModel(ctx context.Context, c store.Client, args json.RawMessa
 	}
 	return map[string]any{
 		"name": store.ModelKey(name), "serving": serving,
-		"note": "Added. The client's picker lists it once its configuration is updated: run update_config.",
+		"note": "Added. The client's picker lists it once its configuration is updated: run config_update.",
 	}, name, serving, nil
 }
 
@@ -1068,7 +1120,7 @@ func (a *Agent) removeModel(ctx context.Context, c store.Client, args json.RawMe
 	}
 	return map[string]any{
 		"removed": sl.Name,
-		"note":    "Removed. Run update_config so the client's picker stops listing it.",
+		"note":    "Removed. Run config_update so the client's picker stops listing it.",
 	}, sl.Name, "", nil
 }
 
@@ -1149,7 +1201,7 @@ func (a *Agent) setSessionBudget(ctx context.Context, c store.Client, args json.
 	id := strings.TrimSpace(in.ChatID)
 	if id == "" {
 		if id = conversation(ctx); id == "" {
-			return nil, "", "", mcp.Refuse("this client does not say which chat a call comes from: give chat_id, from the agents or chats tool")
+			return nil, "", "", mcp.Refuse("this client does not say which chat a call comes from: give chat_id, from the agent_list or chat_list tool")
 		}
 	}
 	if *in.Tokens > 0 && !a.d.Config.Usage.Enabled() {
@@ -1165,7 +1217,7 @@ func (a *Agent) setSessionBudget(ctx context.Context, c store.Client, args json.
 	return map[string]any{
 		"chat_id": id, "token_budget": *in.Tokens, "budget_hours": int(limits.BudgetWindow.Hours()),
 		"note": "This session's next request is refused once it has spent this budget in the last " + limits.BudgetWindow.String() +
-			", with a rate-limit error; the client's key budget still applies. The agents tool shows what is left. " +
+			", with a rate-limit error; the client's key budget still applies. The agent_list tool shows what is left. " +
 			"Budgets are held in memory and cleared if the gateway restarts.",
 	}, id, "", nil
 }
@@ -1194,7 +1246,7 @@ func (a *Agent) openRun(ctx context.Context, c store.Client, args json.RawMessag
 		"note": "Set the header " + api.HeaderRun + ": " + token + " on every agent you summon into this run (in Claude " +
 			"Code, ANTHROPIC_CUSTOM_HEADERS in its env or settings before launch), with a distinct " + api.HeaderAgent +
 			" label each. The gateway sums their combined spend across all keys and machines; read it with run_usage, and " +
-			"close the run with close_run when it ends.",
+			"close the run with run_close when it ends.",
 	}
 	if in.Tokens > 0 {
 		out["token_budget"] = in.Tokens
@@ -1223,7 +1275,7 @@ func (a *Agent) setRunBudget(ctx context.Context, c store.Client, args json.RawM
 	// Only the run's owner may budget it: the token alone lets a peer join a
 	// run, not change what it spends against.
 	if owner, ok := a.d.Runs.Owner(run); !ok || owner != c.ID {
-		return nil, "", "", mcp.Refuse("no open run of yours with that token: open one with open_run, or it has been closed")
+		return nil, "", "", mcp.Refuse("no open run of yours with that token: open one with run_open, or it has been closed")
 	}
 	if *in.Tokens > 0 && !a.d.Config.Usage.Enabled() {
 		return nil, "", "", mcp.Refuse("this gateway keeps no request history, so it cannot measure a run's spend: a run budget needs recording on")
@@ -1276,7 +1328,7 @@ func (a *Agent) runUsage(ctx context.Context, args json.RawMessage) (any, error)
 	}
 	run := strings.TrimSpace(in.Run)
 	if run == "" {
-		return nil, &mcp.ParamsError{Message: "run is required: the token from open_run"}
+		return nil, &mcp.ParamsError{Message: "run is required: the token from run_open"}
 	}
 	if !a.d.Config.Usage.Enabled() {
 		return nil, mcp.Refuse("this gateway keeps no request history, so it cannot report a run's usage")
@@ -1371,4 +1423,90 @@ func (a *Agent) runUsage(ctx context.Context, args json.RawMessage) (any, error)
 		}
 	}
 	return out, nil
+}
+
+// runList is the runs this client has open, each with its budget and spend —
+// what an orchestrator reads to find the runs it is driving without having kept
+// their tokens.
+func (a *Agent) runList(ctx context.Context, _ json.RawMessage) (any, error) {
+	c, err := a.self(ctx)
+	if err != nil {
+		return nil, err
+	}
+	runs := []map[string]any{}
+	for _, r := range a.d.Runs.OwnedBy(c.ID) {
+		item := map[string]any{
+			"run":          r.Token,
+			"token_budget": r.Budget,
+			"opened_at":    r.Opened.UTC().Format(time.RFC3339),
+		}
+		if r.Budget > 0 {
+			item["budget_hours"] = int(limits.BudgetWindow.Hours())
+			if spent, err := a.d.Runs.SpentBy(ctx, r.Token); err == nil {
+				item["spent_in_window"] = spent
+				item["left"] = max(int64(0), r.Budget-spent)
+			}
+		}
+		runs = append(runs, item)
+	}
+	return map[string]any{"runs": runs}, nil
+}
+
+// setMode switches a custom client between binding and direct naming; a typed
+// client's mode is fixed by its type, and the store refuses the change.
+func (a *Agent) setMode(ctx context.Context, c store.Client, args json.RawMessage) (any, string, string, error) {
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if err := decode(args, &in); err != nil {
+		return nil, "", "", err
+	}
+	mode := clients.Mode(strings.TrimSpace(in.Mode))
+	if mode != clients.Binding && mode != clients.Direct {
+		return nil, "", "", &mcp.ParamsError{Message: "mode is binding or direct"}
+	}
+	if err := a.d.Store.SetClientMode(ctx, c.ID, mode); err != nil {
+		return nil, "", "", refusal(err)
+	}
+	return map[string]any{"mode": string(mode),
+		"note": "Switched. Run config_update so the client's files match."}, "", "", nil
+}
+
+// enabledArg decodes {"enabled": bool}, which the preference toggles take, and
+// insists the value is present so a missing one is an error, not a silent off.
+func enabledArg(args json.RawMessage) (bool, error) {
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decode(args, &in); err != nil {
+		return false, err
+	}
+	if in.Enabled == nil {
+		return false, &mcp.ParamsError{Message: "enabled is required: true or false"}
+	}
+	return *in.Enabled, nil
+}
+
+// setChatNaming toggles whether the gateway names this client's chats.
+func (a *Agent) setChatNaming(ctx context.Context, c store.Client, args json.RawMessage) (any, string, string, error) {
+	on, err := enabledArg(args)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if err := a.d.Store.SetClientNameChats(ctx, c.ID, on); err != nil {
+		return nil, "", "", refusal(err)
+	}
+	return map[string]any{"chat_naming": on}, "", "", nil
+}
+
+// setImageFit toggles image-fit for this client.
+func (a *Agent) setImageFit(ctx context.Context, c store.Client, args json.RawMessage) (any, string, string, error) {
+	on, err := enabledArg(args)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if err := a.d.Store.SetClientFitImages(ctx, c.ID, on); err != nil {
+		return nil, "", "", refusal(err)
+	}
+	return map[string]any{"image_fit": on}, "", "", nil
 }

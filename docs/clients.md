@@ -169,7 +169,7 @@ a new release on its own.
 How clients are offered models is also chosen there, per provider:
 **Families** (the default) lists each family once — in a name's menu, a
 client's Allowed models, a direct-mode client's list (`claude-opus`,
-`gpt-sol`) and the MCP server's `list_models`; **Every model** lists each
+`gpt-sol`) and the MCP server's `model_list`; **Every model** lists each
 version and no family. A binding made in the other mode keeps serving, and
 its menu shows it as bound now. Where a list or a written config
 needs one context window and one output limit for a family, it is the

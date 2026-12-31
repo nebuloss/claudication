@@ -18,31 +18,41 @@ How each typed client registers the server in its own configuration files —
 under the name `claudication`, each merge owning only that entry so your other
 MCP servers stay — is in [clients.md](clients.md#agent-tools-mcp). The protocol
 is `go doc ./internal/mcp`, and the tools and their handlers
-`go doc ./internal/httpapi/agent`.
+`go doc ./internal/httpapi/agent`. The clean two-surface design — this
+client-scoped server and the separate admin surface — is
+[design-mcp.md](design-mcp.md).
 
 ## The tools
 
-| Tool | Tier | What it does |
+Every tool's name is `domain_verb`, so the catalogue groups itself. The read
+tools are free; each write tool belongs to one **class** the operator grants
+([below](#mcp-authorization)).
+
+| Tool | Class | What it does |
 |---|---|---|
 | `status` | read | The gateway switch, this client's limits and what it used of them, its open requests, its share of each provider's 5-hour and 7-day windows |
 | `usage` | read | How full each provider's pooled subscription is in the 5-hour and 7-day windows, when each first resets, and this client's estimated part — in the window, and since a moment it names (`since`). With `used_at` or `spent_at` thresholds (`[80]`, `[5]`), `alerts` says in a sentence each one crossed. Per provider, never per account |
-| `list_models` | read | What its names may be bound to now — each model once, with its window, output cap, effort levels, and under `follow` the targets that serve it today — from the same rule as the page's menu |
-| `client` | read | Its type, API and mode, each name with its binding and what serves it now (or why nothing can), whether it takes names of its own |
-| `chats` | read | Its chats of the last week, most recent first: id, title, last activity |
-| `agents` | read | Its sessions of the last week, most recent first, each with tokens **by model** since a moment (`since`) and its context size — for an orchestrator, its managed agents ([below](#following-a-fleet-of-agents)); the shared per-key budget is reported once |
-| `run_usage` | read | A **run**'s spend (`open_run`), summed across every key and machine that carries its token, by agent and by model ([below](#spanning-machines-and-keys)); the whole run for the client that opened it, this key's own part for any other |
-| `name_chat` | read | Sets a chat's title, as an operator's rename does ([below](#name_chat)) — a write, but it needs no grant |
-| `bind_model` | Bindings | Binds one of its names to a model or target `list_models` offers; nothing else is accepted |
-| `add_model`, `remove_model` | Names | A name of its own for its picker, on a type that takes them; the type's own names stay |
-| `update_config` | Config | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
-| `set_session_budget` | Budgets | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
-| `open_run` | Budgets | Opens a **run** and mints its token — one budgeted group for a fleet that may span machines and keys ([below](#spanning-machines-and-keys)); returns the header to set on each agent. Optional `tokens` budget. Held in memory, cleared on restart |
-| `set_run_budget` | Budgets | Sets or clears (`tokens` 0) the budget on a run you opened, so the gateway refuses the run's next request on any of its keys over it |
-| `close_run` | Budgets | Forgets a run you opened: it stops grouping and gating new requests; the spend already recorded stays, and `run_usage` still reads it |
+| `model_list` | read | What its names may be bound to now — each model once, with its window, output cap, effort levels, and under `follow` the targets that serve it today — from the same rule as the page's menu |
+| `client` | read | Its type, API and mode, each name with its binding and what serves it now (or why nothing can), whether it takes names of its own, and its MCP authorization |
+| `chat_list` | read | Its chats of the last week, most recent first: id, title, last activity |
+| `agent_list` | read | Its sessions of the last week, most recent first, each with tokens **by model** since a moment (`since`) and its context size — for an orchestrator, its managed agents ([below](#following-a-fleet-of-agents)); the shared per-key budget is reported once |
+| `run_usage` | read | A **run**'s spend (`run_open`), summed across every key and machine that carries its token, by agent and by model ([below](#spanning-machines-and-keys)); the whole run for the client that opened it, this key's own part for any other |
+| `run_list` | read | The runs this client has open, each with its token, budget, what it spent in the window and what is left, and when it opened — so an orchestrator finds the runs it drives without having kept their tokens |
+| `model_bind` | Models | Binds one of its names to a model or target `model_list` offers; nothing else is accepted |
+| `model_add`, `model_remove` | Models | A name of its own for its picker, on a type that takes them; the type's own names stay |
+| `model_mode` | Models | Switches a custom client between its own names (**binding**) and real model ids (**direct**); a typed client's mode is its type's and this refuses for one |
+| `config_update` | Config | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
+| `chat_rename` | Chats | Sets a chat's title, as an operator's rename does ([below](#chat_rename)); it renames the chat in the gateway, not inside the client |
+| `session_budget` | Spend | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
+| `run_open` | Spend | Opens a **run** and mints its token — one budgeted group for a fleet that may span machines and keys ([below](#spanning-machines-and-keys)); returns the header to set on each agent. Optional `tokens` budget. Held in memory, cleared on restart |
+| `run_budget` | Spend | Sets or clears (`tokens` 0) the budget on a run you opened, so the gateway refuses the run's next request on any of its keys over it |
+| `run_close` | Spend | Forgets a run you opened: it stops grouping and gating new requests; the spend already recorded stays, and `run_usage` still reads it |
+| `pref_chat_naming` | Preferences | Turns on or off whether the gateway names this client's chats (the title it asks a chat's own model for, under this client's key); matters only for a type whose chats the gateway names |
+| `pref_image_fit` | Preferences | Turns image-fit on or off: on a Claude request carrying more than 20 images, each over 2000 px is downscaled so Claude does not refuse the request |
 
 The server also carries a short `instructions` block (`go doc
 ./internal/httpapi/agent`, `const instructions`) that a client may put before
-its model: read `client`, `list_models` and `status` first, and `usage` to
+its model: read `client`, `model_list` and `status` first, and `usage` to
 watch a task's cost.
 
 ## Watching a task's cost
@@ -62,7 +72,7 @@ using the same accounts counts as the gateway's clients.
 ## Following a fleet of agents
 
 An orchestrator that runs other agents as **separate sessions under one key**
-— Claude Code's parallel agents are one case — follows them with `agents`.
+— Claude Code's parallel agents are one case — follows them with `agent_list`.
 Each of the key's sessions is one entry: its id and title, when it was last
 active, its requests, its context size, and its tokens broken down **by model**
 since `since`, so the orchestrator sees which agent on which model is spending.
@@ -75,36 +85,39 @@ The gateway separates the sessions by the id each request carries, needing no
 recording, and the orchestrator maps a session to the agent it launched by that
 id. For subscription fullness rather than token counts, use `usage`.
 
-**Budgeting one agent.** `set_session_budget` (the Budgets capability) puts a token
+**Budgeting one agent.** `session_budget` (the Spend class) puts a token
 ceiling on one session by its id. Over it, that session's next request is
 refused with the same rate-limit error the key budget gives — a real per-agent
 gate, not only a readout, while the key's own budget still bounds the whole
 fleet. The window is the key budget's (24 hours), counted the same way (input +
 output + cache); `tokens` 0 clears it. The budget shows up beside the session
-in `agents` with what is left. Budgets are held in memory, so a restart clears
-them and the orchestrator sets them again — the key budget, the durable one, is
-unaffected. A session with no budget of its own is bounded only by the key's.
+in `agent_list` with what is left. Budgets are held in memory, so a restart
+clears them and the orchestrator sets them again — the key budget, the durable
+one, is unaffected. A session with no budget of its own is bounded only by the
+key's.
 
 ## Spanning machines and keys
 
-`agents` and `set_session_budget` reach only **one key's** sessions. When an
+`agent_list` and `session_budget` reach only **one key's** sessions. When an
 orchestrator summons agents that run on other machines under their own keys, no
-key or session links them — so a **run** does. `open_run` (the Budgets capability) mints
-an unguessable run token, owned by the client that opened it, with an optional
-budget. The orchestrator gives each agent it summons that token as the header
-`X-Claudication-Run` — in Claude Code, through `ANTHROPIC_CUSTOM_HEADERS` in
-the instance's env or settings, which its own subagents inherit — plus a
-distinct `X-Claudication-Agent` label. Every request carrying the token, under
-whatever key and from whatever machine, is one run.
+key or session links them — so a **run** does. `run_open` (the Spend class)
+mints an unguessable run token, owned by the client that opened it, with an
+optional budget. The orchestrator gives each agent it summons that token as the
+header `X-Claudication-Run` — in Claude Code, through
+`ANTHROPIC_CUSTOM_HEADERS` in the instance's env or settings, which its own
+subagents inherit — plus a distinct `X-Claudication-Agent` label. Every request
+carrying the token, under whatever key and from whatever machine, is one run.
+`run_list` lists the runs this client has open, so the orchestrator need not
+have kept their tokens.
 
 The gateway reads the token off each inference request, records the run and the
 agent on the usage row, and strips both headers before the request goes
 upstream. `run_usage` then reports the run's spend summed across all its keys,
 broken down by agent and by model — the whole run for the client that opened
 it, and only its own part for any other key that happens to pass the token.
-`set_run_budget` sets or clears the run's ceiling (over it, the run's next
+`run_budget` sets or clears the run's ceiling (over it, the run's next
 request on *any* of its keys is refused, the key budget's refusal across the
-fleet), and `close_run` ends it; the spend already recorded stays readable.
+fleet), and `run_close` ends it; the spend already recorded stays readable.
 Runs, like session budgets, are held in memory and cleared on restart.
 
 The token is minted, not chosen, for one reason: a client that holds it can
@@ -126,36 +139,42 @@ in their files, so turning it back on needs nothing reinstalled.
 
 ## MCP authorization
 
-The read tools always work; every write tool needs the operator to have granted
-the client one **capability** on its page's **MCP authorization** card, each
-off until granted, each its own grant:
+The read tools always work; every write tool belongs to one **class** the
+operator grants on the client's page's **MCP authorization** card, each off
+until granted, each its own grant. A grant is a class, not a tool, so the set
+of grants stays small as tools multiply:
 
-| Capability | Write tools | What it lets the agent do |
+| Class | Write tools | What it lets the agent do |
 |---|---|---|
-| **Bindings** | `bind_model` | Rebind one of the client's model names |
-| **Names** | `add_model`, `remove_model` | Add and remove names of its own |
-| **Config** | `update_config` | Make its keyless update command |
-| **Budgets** | `set_session_budget`, `open_run`, `set_run_budget`, `close_run` | Ration its own spend — a session's, a run's |
+| **Models** | `model_bind`, `model_add`, `model_remove`, `model_mode` | Rebind its names, add and remove names of its own, and switch its naming mode — only to models it is allowed |
+| **Config** | `config_update` | Make its keyless update command |
+| **Chats** | `chat_rename` | Rename its conversations |
+| **Spend** | `session_budget`, `run_open`, `run_budget`, `run_close` | Ration its own spend — a session's, a run's |
+| **Preferences** | `pref_chat_naming`, `pref_image_fit` | Toggle its request-shaping options |
 
-Granular on purpose: binding and adding names and config change what the client
-*is*, while budgeting only *rations* its own spend and never changes what it
-serves. An operator who wants a fleet orchestrator grants it **Budgets** alone,
-without handing over the models or the config. A write tool whose capability is
-not granted refuses and names it; the read tools, `run_usage` and `name_chat`
-included, need none.
+Granular on purpose: the model tools change what the client *is*, while Spend
+only *rations* its own spend and never changes what it serves. An operator who
+wants a fleet orchestrator grants it **Spend** alone, without handing over the
+models or the config. A write tool whose class is not granted refuses and names
+it; the read tools, `run_usage` and `run_list` included, need none.
 
-The write tools are listed whether or not their capability is granted — a
-client keeps its tool list, and this server tells it nothing later — and refuse
-when it is not, saying who can grant it. None of them reaches a client's limits,
-key, type or enable switch, the accounts, another client or the gateway's
-settings. Every call, allowed or refused, is logged at warn level and filed in
-the **request log** under the client, path `/mcp/<tool>`, with the name and
-model it touched in the model column. A change made is its own kind of row —
-*Forwarded: no, a change*, its own entry in that column's filter — and is in no
-chart, total or refusal count; a refused one is a refusal like any other (403
-when the capability is not granted, 400 otherwise).
+Model changes only ever reach models the operator allows this client: `model_bind`,
+`model_add` and `model_mode` take only what `model_list` offers, and `model_add`'s
+no-binding default (the newest Opus) is drawn from that same allowed set — so an
+agent can never bind, add or default a name to a model its client is not allowed.
 
-`update_config` writes the address the client's machine was set up with: the
+The write tools are listed whether or not their class is granted — a client
+keeps its tool list, and this server tells it nothing later — and refuse when it
+is not, saying who can grant it. None of them reaches a client's limits, key,
+type or enable switch, the accounts, another client or the gateway's settings.
+Every call, allowed or refused, is logged at warn level and filed in the
+**request log** under the client, path `/mcp/<tool>`, with the name and model it
+touched in the model column. A change made is its own kind of row — *Forwarded:
+no, a change*, its own entry in that column's filter — and is in no chart, total
+or refusal count; a refused one is a refusal like any other (403 when the class
+is not granted, 400 otherwise).
+
+`config_update` writes the address the client's machine was set up with: the
 one the last install or update command it fetched carried, which the gateway
 records at that fetch. It never guesses one from the agent's request, which
 behind a TLS proxy or a path prefix can name an address the client cannot
@@ -169,17 +188,17 @@ A name is the client's, for every chat it has, so the tools say so: to switch
 only the chat in hand the agent uses its client's own picker — `/model` in
 Claude Code and Codex, `ctrl+l` in crush, `/models` in opencode.
 
-## name_chat
+## chat_rename
 
-`name_chat` stores the title as a manual one, so neither the gateway's titler
-nor the client's own naming request (Claude Code, crush and opencode name
-their chats) replaces it; it renames the chat in the gateway, not inside the
-client. Only a chat with requests from this client's key can be named. With
-no `chat_id` it names the chat the call comes from when the client says which:
-Codex puts its `sessionId` in each call's `_meta`; Claude Code, crush and
-opencode send nothing that ties an MCP call to a chat (measured: Claude Code
-2.1.308 sends its session header on model requests only), so their agent gives
-the id, from `chats`.
+`chat_rename` (the Chats class) stores the title as a manual one, so neither
+the gateway's titler nor the client's own naming request (Claude Code, crush
+and opencode name their chats) replaces it; it renames the chat in the gateway,
+not inside the client. Only a chat with requests from this client's key can be
+named. With no `chat_id` it names the chat the call comes from when the client
+says which: Codex puts its `sessionId` in each call's `_meta`; Claude Code,
+crush and opencode send nothing that ties an MCP call to a chat (measured:
+Claude Code 2.1.308 sends its session header on model requests only), so their
+agent gives the id, from `chat_list`.
 
 ## Verified live
 
@@ -190,3 +209,5 @@ Checked live on 2026-10-22 against a throwaway gateway: Claude Code 2.1.308
 crush (v0.97.2) listed them as `mcp_claudication_*` and called the same tool.
 `update_config` refused without the **Config** capability, and with it granted
 handed back a command that, run, rewrote Claude Code's file keeping its key.
+(That run predates the `domain_verb` rename; the tools were then `list_models`
+and `update_config`.)

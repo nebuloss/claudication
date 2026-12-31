@@ -326,7 +326,7 @@ func (s *Admin) handleAddSlot(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, &body) {
 		return
 	}
-	// The MCP server's add_model holds a new name to the same rule.
+	// The MCP server's model_add holds a new name to the same rule.
 	b, choice, why := s.models.NewSlot(r.Context(), c.ModelsOff, store.Binding{Model: body.Model, Follows: body.Follows})
 	if why != "" {
 		httpx.WriteError(w, http.StatusBadRequest, httpx.KindInvalidRequest,

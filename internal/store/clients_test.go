@@ -308,27 +308,27 @@ func TestClientGrants(t *testing.T) {
 	if k, _ := st.Key(ctx, c.ID); len(k.AgentGrants) != 0 {
 		t.Fatalf("a new client already grants %v", k.AgentGrants)
 	}
-	if err := st.SetClientGrant(ctx, c.ID, "budgets", true); err != nil {
+	if err := st.SetClientGrant(ctx, c.ID, "spend", true); err != nil {
 		t.Fatal(err)
 	}
-	// Budgets granted, and the other capabilities untouched: each is its own.
-	if k, _ := st.Key(ctx, c.ID); !k.MayAgent("budgets") || k.MayAgent("bindings") || k.MayAgent("config") {
+	// Spend granted, and the other capabilities untouched: each is its own.
+	if k, _ := st.Key(ctx, c.ID); !k.MayAgent("spend") || k.MayAgent("models") || k.MayAgent("config") {
 		t.Errorf("grant did not stand alone: %v", k.AgentGrants)
 	}
-	if err := st.SetClientGrant(ctx, c.ID, "bindings", true); err != nil {
+	if err := st.SetClientGrant(ctx, c.ID, "models", true); err != nil {
 		t.Fatal(err)
 	}
-	if k, _ := st.Key(ctx, c.ID); !k.MayAgent("bindings") || !k.MayAgent("budgets") {
+	if k, _ := st.Key(ctx, c.ID); !k.MayAgent("models") || !k.MayAgent("spend") {
 		t.Errorf("a second grant dropped the first: %v", k.AgentGrants)
 	}
-	if err := st.SetClientGrant(ctx, c.ID, "budgets", false); err != nil {
+	if err := st.SetClientGrant(ctx, c.ID, "spend", false); err != nil {
 		t.Fatal(err)
 	}
-	if k, _ := st.Key(ctx, c.ID); k.MayAgent("budgets") || !k.MayAgent("bindings") {
+	if k, _ := st.Key(ctx, c.ID); k.MayAgent("spend") || !k.MayAgent("models") {
 		t.Errorf("revoke hit the wrong capability: %v", k.AgentGrants)
 	}
 	// Granting twice is idempotent, not an error or a duplicate row.
-	if err := st.SetClientGrant(ctx, c.ID, "bindings", true); err != nil {
+	if err := st.SetClientGrant(ctx, c.ID, "models", true); err != nil {
 		t.Fatal(err)
 	}
 	if k, _ := st.Key(ctx, c.ID); len(k.AgentGrants) != 1 {
@@ -337,7 +337,7 @@ func TestClientGrants(t *testing.T) {
 	if err := st.SetClientGrant(ctx, c.ID, "nope", true); !errors.Is(err, ErrInvalidClient) {
 		t.Errorf("an unknown capability: %v", err)
 	}
-	if err := st.SetClientGrant(ctx, "nope", "budgets", true); !errors.Is(err, ErrClientNotFound) {
+	if err := st.SetClientGrant(ctx, "nope", "spend", true); !errors.Is(err, ErrClientNotFound) {
 		t.Errorf("an unknown client: %v", err)
 	}
 }
@@ -451,7 +451,7 @@ func TestKeyActivity(t *testing.T) {
 	for _, e := range []UsageEvent{
 		{At: now.Add(-30 * time.Second), KeyID: c.ID, Path: "/v1/messages", Status: 200, InputTokens: 10, OutputTokens: 5},
 		{At: now.Add(-10 * time.Second), KeyID: c.ID, Path: "/v1/messages", Status: 429, Rejected: true},
-		{At: now.Add(-5 * time.Second), KeyID: c.ID, Path: "/mcp/bind_model", Status: 200, Change: true},
+		{At: now.Add(-5 * time.Second), KeyID: c.ID, Path: "/mcp/model_bind", Status: 200, Change: true},
 		{At: now.Add(-2 * time.Hour), KeyID: c.ID, Path: "/v1/messages", Status: 200, InputTokens: 100},
 		{At: now.Add(-48 * time.Hour), KeyID: c.ID, Path: "/v1/messages", Status: 200, InputTokens: 1000},
 		{At: now.Add(-time.Second), KeyID: "someone", Path: "/v1/messages", Status: 200, InputTokens: 7},

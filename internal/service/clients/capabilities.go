@@ -1,10 +1,11 @@
 package clients
 
-// Capability is one thing a client's own agent may be allowed to do through the
-// gateway's MCP server beyond reading. The operator grants each per client
-// (store.Client.AgentGrants); the MCP server gates each write tool on one
-// (internal/httpapi/agent), and the admin UI shows them as the client's "MCP
-// authorization". The read tools need none.
+// Capability is one class a client's own agent may be granted on the gateway's
+// MCP server (docs/design-mcp.md): a permission group, not a single tool. Each
+// gathers the write tools for one domain of the client; the read tools of that
+// domain, and the observe tools, need no grant. The operator grants each per
+// client (store.Client.AgentGrants); the MCP server gates every write tool on
+// its class (internal/httpapi/agent).
 //
 // Key is the stable id stored in client_grants and sent on the wire; Label is
 // the short noun the UI shows and Desc its one line. Renaming a label is a
@@ -15,15 +16,16 @@ type Capability struct {
 	Desc  string
 }
 
-// Capabilities are the grantable capabilities, in the order the UI lists them.
-// Finer than one "manage" switch so an operator grants exactly what a client's
-// agent needs: an orchestrator that budgets a fleet (Budgets) need not also be
-// let rewrite the client's models (Bindings, Names) or its config (Config).
+// Capabilities are the grantable classes, in the order the UI lists them. A
+// class, not a tool, so the set stays small as tools multiply: an operator
+// grants a run's orchestrator Spend without also letting it rewrite the
+// client's models (Models) or config (Config).
 var Capabilities = []Capability{
-	{Key: "bindings", Label: "Bindings", Desc: "Bind one of its model names to another model or target."},
-	{Key: "names", Label: "Names", Desc: "Add and remove model names of its own."},
+	{Key: "models", Label: "Models", Desc: "Rebind its model names, add and remove names of its own, and switch its naming mode — only to models it is allowed."},
 	{Key: "config", Label: "Config", Desc: "Make the one-line command that rewrites its configuration where it runs."},
-	{Key: "budgets", Label: "Budgets", Desc: "Set token ceilings on its sessions and on a run — the fleet it drives across machines."},
+	{Key: "chats", Label: "Chats", Desc: "Rename its conversations."},
+	{Key: "spend", Label: "Spend", Desc: "Cap the token spend of its sessions and of a run — the fleet it drives across machines."},
+	{Key: "prefs", Label: "Preferences", Desc: "Toggle its request-shaping options: whether the gateway names its chats, and image-fit."},
 }
 
 // Cap returns the capability with this key, and whether there is one.

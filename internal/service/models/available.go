@@ -28,8 +28,8 @@ import (
 //
 // The third is the owner's (2026-10-22): it is what an agent working through
 // the gateway's MCP server may switch its client to, so it has to hold for
-// every way a model reaches the client — the admin menu, list_models,
-// bind_model and add_model, and the request itself — which is why it is
+// every way a model reaches the client — the admin menu, model_list,
+// model_bind and model_add, and the request itself — which is why it is
 // here, in the one rule, and not beside each of them.
 //
 // The client's API is no part of it: both APIs reach both providers, a model
@@ -220,7 +220,7 @@ func (s *Catalog) Resolve(ctx context.Context, off Off, b store.Binding) (Choice
 
 // NewSlot is the binding a name added to a client starts on, what it serves,
 // and why it cannot be made, "" when it can: one rule for the admin page's
-// Add and the MCP server's add_model. None given follows Claude Opus, as
+// Add and the MCP server's model_add. None given follows Claude Opus, as
 // every type's main name starts on, and is made whether or not an account
 // serves it yet — the page then shows it unavailable, as a new client's own
 // names are until an account is connected. One given has to be available
@@ -243,7 +243,7 @@ func (s *Catalog) NewSlot(ctx context.Context, off Off, b store.Binding) (store.
 // Bindable is Resolve for a binding being made now: it has to be one of the
 // client's Choices, so a family where its provider is offered by family and
 // a model where every model is — the page's one menu, the agent's
-// list_models, and the API alike. A binding made before the mode changed is
+// model_list, and the API alike. A binding made before the mode changed is
 // kept, and goes on serving (Resolve); it is only not made anew.
 func (s *Catalog) Bindable(ctx context.Context, off Off, b store.Binding) (Choice, string) {
 	c, why := s.Resolve(ctx, off, b)

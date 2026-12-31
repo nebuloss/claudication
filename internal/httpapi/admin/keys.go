@@ -385,7 +385,7 @@ func (s *Admin) handleKeyInstall(w http.ResponseWriter, r *http.Request) {
 // and what they serve go on changing; an update is how its machines catch up
 // without the key going anywhere. The files are written with the key left
 // out and its paths left unowned (internal/service/clientconfig, Update), and
-// the MCP server's update_config makes the same command for the client's own
+// the MCP server's config_update makes the same command for the client's own
 // agent (internal/httpapi/agent): one writer, so the two cannot differ.
 func (s *Admin) handleKeyUpdate(w http.ResponseWriter, r *http.Request) {
 	c, base, ok := s.typedClient(w, r)

@@ -29,7 +29,7 @@ var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // Efforts are the effort levels a model accepts, in picker order; none when
 // it has no effort setting or was not read. What every file declares of a
-// model, and what the MCP server's list_models says of one.
+// model, and what the MCP server's model_list says of one.
 func Efforts(m *Model) []string { return efforts(m) }
 
 func efforts(m *Model) []string {

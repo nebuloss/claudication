@@ -85,21 +85,19 @@ func TestAllowedModelsBoundEveryPath(t *testing.T) {
 
 	// The MCP server: not listed, and not bindable by the agent.
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
-	if _, text, isErr := cl.tool("list_models", `{}`); isErr || strings.Contains(text, "sonnet") ||
+	if _, text, isErr := cl.tool("model_list", `{}`); isErr || strings.Contains(text, "sonnet") ||
 		!strings.Contains(text, "claude-haiku-5") {
 		t.Errorf("list_models with sonnet not allowed: %s", text)
 	}
-	for _, ca := range []string{"bindings", "names"} {
-		if err := st.SetClientGrant(ctx, c.ID, ca, true); err != nil {
-			t.Fatal(err)
-		}
+	if err := st.SetClientGrant(ctx, c.ID, "models", true); err != nil {
+		t.Fatal(err)
 	}
 	for _, args := range []string{`{"name":"small","model":"claude-sonnet-5"}`, `{"name":"small","follows":"claude:sonnet"}`} {
-		if _, text, isErr := cl.tool("bind_model", args); !isErr || !strings.Contains(text, notAllowed) {
+		if _, text, isErr := cl.tool("model_bind", args); !isErr || !strings.Contains(text, notAllowed) {
 			t.Errorf("bind_model %s: %v %s", args, isErr, text)
 		}
 	}
-	if _, text, isErr := cl.tool("add_model", `{"name":"extra","model":"claude-sonnet-5"}`); !isErr || !strings.Contains(text, notAllowed) {
+	if _, text, isErr := cl.tool("model_add", `{"name":"extra","model":"claude-sonnet-5"}`); !isErr || !strings.Contains(text, notAllowed) {
 		t.Errorf("add_model bound to it: %v %s", isErr, text)
 	}
 

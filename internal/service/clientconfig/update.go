@@ -18,7 +18,7 @@ type Secrets interface {
 // MakeUpdate writes a configured client's update files for base and keeps
 // them under a new update link, answering its token and when it stops
 // working. One path for the admin page's Update config and the MCP server's
-// update_config, so what an agent is handed is what the operator would be.
+// config_update, so what an agent is handed is what the operator would be.
 // byAgent is the second: its link is one of the agent's own, and replaces
 // neither the page's nor another of the agent's (install.Links).
 //

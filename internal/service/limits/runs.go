@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"sort"
 	"sync"
 	"time"
 )
@@ -133,6 +134,30 @@ func (r *Runs) Owner(token string) (string, bool) {
 		return run.owner, true
 	}
 	return "", false
+}
+
+// RunInfo is one open run owned by a key: its token, its budget (0 when the run
+// groups but is not gated) and when it opened. What run_list reports before it
+// reads each run's spend.
+type RunInfo struct {
+	Token  string
+	Budget int64
+	Opened time.Time
+}
+
+// OwnedBy lists the live runs a key opened, newest first, so an orchestrator can
+// find the runs it has open without having kept their tokens.
+func (r *Runs) OwnedBy(ownerKeyID string) []RunInfo {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []RunInfo
+	for token, run := range r.runs {
+		if run.owner == ownerKeyID {
+			out = append(out, RunInfo{Token: token, Budget: run.budget, Opened: run.opened})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Opened.After(out[j].Opened) })
+	return out
 }
 
 // Budget is a run's registered budget, or zero when it has none or is not a

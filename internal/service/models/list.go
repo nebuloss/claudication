@@ -777,7 +777,7 @@ func modelsAllowedFor(body []byte, key store.APIKey) []byte {
 //
 // Answered from each account's last list (lastLists): a read of the model
 // list — /v1/models, a client's files and install command, the admin's
-// model screens, the agent's list_models — used to call every account's
+// model screens, the agent's model_list — used to call every account's
 // upstream every time, a ChatGPT list being 573 KB, and the Models page of
 // an account being checked read it every 3 s. The lists are read again in
 // the background (refreshFamilies, every newestTTL) and on Fresh; only an

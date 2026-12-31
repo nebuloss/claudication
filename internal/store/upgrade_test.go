@@ -640,7 +640,7 @@ func TestUpgradeLeavesAgentGrantsEmpty(t *testing.T) {
 	if len(k.AgentGrants) != 0 || k.ClientType == "" {
 		t.Errorf("the migrated client: grants %v, type %q", k.AgentGrants, k.ClientType)
 	}
-	if err := st.SetClientGrant(ctx, f.keyKept, "bindings", true); err != nil {
+	if err := st.SetClientGrant(ctx, f.keyKept, "models", true); err != nil {
 		t.Errorf("the migrated client cannot be granted: %v", err)
 	}
 }
