@@ -294,7 +294,7 @@ func TestMCPManageTier(t *testing.T) {
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
 
 	_, text, isErr := cl.tool("model_bind", `{"name":"large","follows":"claude:sonnet"}`)
-	if !isErr || !strings.Contains(text, `not granted "Models"`) {
+	if !isErr || !strings.Contains(text, `not granted "Change its model names"`) {
 		t.Fatalf("model_bind without the grant: %v %s", isErr, text)
 	}
 	if got, _ := st.Client(ctx, c.ID); got.Slots[0].Follows != "claude:opus" {
@@ -487,8 +487,8 @@ func TestMCPNameChat(t *testing.T) {
 		t.Errorf("chats: %v", list)
 	}
 
-	// Renaming needs the "Chats" class; until granted it refuses and names it.
-	if _, text, isErr := cl.tool("chat_rename", `{"chat_id":"sess-mine","title":"x"}`); !isErr || !strings.Contains(text, `not granted "Chats"`) {
+	// Renaming needs the chats class; until granted it refuses and names its label.
+	if _, text, isErr := cl.tool("chat_rename", `{"chat_id":"sess-mine","title":"x"}`); !isErr || !strings.Contains(text, `not granted "Rename its chats"`) {
 		t.Fatalf("chat_rename without the grant: %v %s", isErr, text)
 	}
 	if err := st.SetClientGrant(ctx, c.ID, "chats", true); err != nil {
@@ -622,7 +622,7 @@ func TestMCPSessionBudget(t *testing.T) {
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
 
 	// The Spend class gates it: ungranted, it refuses and says so.
-	if _, text, isErr := cl.tool("session_budget", `{"chat_id":"sess-x","tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Spend"`) {
+	if _, text, isErr := cl.tool("session_budget", `{"chat_id":"sess-x","tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Limit its spending"`) {
 		t.Fatalf("set_session_budget without the grant: %v %s", isErr, text)
 	}
 	if err := st.SetClientGrant(ctx, c.ID, "spend", true); err != nil {
@@ -707,7 +707,7 @@ func TestMCPRun(t *testing.T) {
 	pc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + peerKey}
 
 	// The Spend class gates open_run: ungranted, it refuses.
-	if _, text, isErr := oc.tool("run_open", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Spend"`) {
+	if _, text, isErr := oc.tool("run_open", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Limit its spending"`) {
 		t.Fatalf("open_run without the grant: %v %s", isErr, text)
 	}
 	// Another capability is a different grant: granting Models alone does not
@@ -715,7 +715,7 @@ func TestMCPRun(t *testing.T) {
 	if err := st.SetClientGrant(ctx, orch.ID, "models", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, text, isErr := oc.tool("run_open", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Spend"`) {
+	if _, text, isErr := oc.tool("run_open", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Limit its spending"`) {
 		t.Fatalf("open_run with only Models granted: %v %s", isErr, text)
 	}
 	if err := st.SetClientGrant(ctx, orch.ID, "spend", true); err != nil {
@@ -852,7 +852,7 @@ func TestMCPClientSettingsAndRuns(t *testing.T) {
 	// its type's, not the agent's to change.
 	typed, typedKey := newClient(t, st, "crush-box", "crush", nil)
 	tc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + typedKey}
-	if _, text, isErr := tc.tool("model_mode", `{"mode":"direct"}`); !isErr || !strings.Contains(text, `not granted "Models"`) {
+	if _, text, isErr := tc.tool("model_mode", `{"mode":"direct"}`); !isErr || !strings.Contains(text, `not granted "Change its model names"`) {
 		t.Fatalf("model_mode without the grant: %v %s", isErr, text)
 	}
 	if err := st.SetClientGrant(ctx, typed.ID, "models", true); err != nil {
@@ -1028,7 +1028,7 @@ func TestMCPAdminSwitchAndFiles(t *testing.T) {
 		return cap{}, false
 	}
 	_, body := call(t, base, http.MethodGet, "/admin/clients/"+c.ID, "", ck)
-	if ca, ok := granted(body, "models"); !ok || ca.Label != "Models" || ca.Granted {
+	if ca, ok := granted(body, "models"); !ok || ca.Label != "Change its model names" || ca.Granted {
 		t.Errorf("a new client's authorization: %+v (found %v)", ca, ok)
 	}
 	status, body := call(t, base, http.MethodPost, "/admin/clients/"+c.ID+"/grant", `{"capability":"models","enabled":true}`, ck)

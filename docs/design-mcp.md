@@ -200,5 +200,8 @@ that a restart clears) is a possible later refinement, not part of v1.
 1. **Optional client tools** — keep or drop `chat_show`, `chat_unname`.
 2. **Standing admin token** — a later refinement over the session cookie, so an
    admin MCP config need not carry a session a restart clears. Not v1.
-3. **Final tool/label names** — `domain_verb` throughout; exact verbs are a last
-   pass.
+3. **Tool verbs** — `domain_verb` throughout; the exact verbs are a last pass.
+   (Class labels are settled: action phrases — "Change its model names",
+   "Update its config files", "Rename its chats", "Limit its spending",
+   "Change its request options" — keyed by the stable `models`/`config`/`chats`/
+   `spend`/`prefs`, so a relabel never moves a grant.)

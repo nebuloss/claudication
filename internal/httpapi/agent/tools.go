@@ -920,13 +920,14 @@ func refuseGrant(capability string) string {
 		"under MCP authorization on the client's page in the gateway's admin UI. The read tools work without any grant."
 }
 
-// grantNeeded heads a write tool's description with the capability it needs.
+// grantNeeded heads a write tool's description with the class it needs, named
+// by its action-phrase label (internal/service/clients, Capabilities).
 func grantNeeded(capability string) string {
-	return "Needs this client's \"" + capabilityLabel(capability) + "\" capability, which only an administrator can " +
-		"grant, under MCP authorization on the client's page in the gateway's admin UI; without it this refuses and says so. "
+	return "Needs the operator to have granted this client \"" + capabilityLabel(capability) + "\" under MCP " +
+		"authorization on the client's page in the gateway's admin UI; without the grant this refuses and says so. "
 }
 
-// capabilityLabel is a capability's short noun, or its key if it has none.
+// capabilityLabel is a class's action-phrase label, or its key if it has none.
 func capabilityLabel(capability string) string {
 	if ca, ok := clients.Cap(capability); ok {
 		return ca.Label

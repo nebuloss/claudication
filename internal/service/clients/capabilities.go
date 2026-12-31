@@ -18,14 +18,15 @@ type Capability struct {
 
 // Capabilities are the grantable classes, in the order the UI lists them. A
 // class, not a tool, so the set stays small as tools multiply: an operator
-// grants a run's orchestrator Spend without also letting it rewrite the
-// client's models (Models) or config (Config).
+// grants a run's orchestrator the spend class without also letting it change
+// the client's models or config. Keys are stable; the labels are action
+// phrases the card shows, worded as what the agent may do.
 var Capabilities = []Capability{
-	{Key: "models", Label: "Models", Desc: "Rebind its model names, add and remove names of its own, and switch its naming mode — only to models it is allowed."},
-	{Key: "config", Label: "Config", Desc: "Make the one-line command that rewrites its configuration where it runs."},
-	{Key: "chats", Label: "Chats", Desc: "Rename its conversations."},
-	{Key: "spend", Label: "Spend", Desc: "Cap the token spend of its sessions and of a run — the fleet it drives across machines."},
-	{Key: "prefs", Label: "Preferences", Desc: "Toggle its request-shaping options: whether the gateway names its chats, and image-fit."},
+	{Key: "models", Label: "Change its model names", Desc: "Rebind its model names, add and remove names of its own, and switch its naming mode — only to models it is allowed."},
+	{Key: "config", Label: "Update its config files", Desc: "Make the one-line command that rewrites its configuration where it runs."},
+	{Key: "chats", Label: "Rename its chats", Desc: "Rename its conversations."},
+	{Key: "spend", Label: "Limit its spending", Desc: "Cap the token spend of its sessions and of a run — the fleet it drives across machines."},
+	{Key: "prefs", Label: "Change its request options", Desc: "Toggle its request-shaping options: whether the gateway names its chats, and image-fit."},
 }
 
 // Cap returns the capability with this key, and whether there is one.

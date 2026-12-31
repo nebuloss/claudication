@@ -38,17 +38,17 @@ tools are free; each write tool belongs to one **class** the operator grants
 | `agent_list` | read | Its sessions of the last week, most recent first, each with tokens **by model** since a moment (`since`) and its context size — for an orchestrator, its managed agents ([below](#following-a-fleet-of-agents)); the shared per-key budget is reported once |
 | `run_usage` | read | A **run**'s spend (`run_open`), summed across every key and machine that carries its token, by agent and by model ([below](#spanning-machines-and-keys)); the whole run for the client that opened it, this key's own part for any other |
 | `run_list` | read | The runs this client has open, each with its token, budget, what it spent in the window and what is left, and when it opened — so an orchestrator finds the runs it drives without having kept their tokens |
-| `model_bind` | Models | Binds one of its names to a model or target `model_list` offers; nothing else is accepted |
-| `model_add`, `model_remove` | Models | A name of its own for its picker, on a type that takes them; the type's own names stay |
-| `model_mode` | Models | Switches a custom client between its own names (**binding**) and real model ids (**direct**); a typed client's mode is its type's and this refuses for one |
-| `config_update` | Config | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
-| `chat_rename` | Chats | Sets a chat's title, as an operator's rename does ([below](#chat_rename)); it renames the chat in the gateway, not inside the client |
-| `session_budget` | Spend | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
-| `run_open` | Spend | Opens a **run** and mints its token — one budgeted group for a fleet that may span machines and keys ([below](#spanning-machines-and-keys)); returns the header to set on each agent. Optional `tokens` budget. Held in memory, cleared on restart |
-| `run_budget` | Spend | Sets or clears (`tokens` 0) the budget on a run you opened, so the gateway refuses the run's next request on any of its keys over it |
-| `run_close` | Spend | Forgets a run you opened: it stops grouping and gating new requests; the spend already recorded stays, and `run_usage` still reads it |
-| `pref_chat_naming` | Preferences | Turns on or off whether the gateway names this client's chats (the title it asks a chat's own model for, under this client's key); matters only for a type whose chats the gateway names |
-| `pref_image_fit` | Preferences | Turns image-fit on or off: on a Claude request carrying more than 20 images, each over 2000 px is downscaled so Claude does not refuse the request |
+| `model_bind` | models | Binds one of its names to a model or target `model_list` offers; nothing else is accepted |
+| `model_add`, `model_remove` | models | A name of its own for its picker, on a type that takes them; the type's own names stay |
+| `model_mode` | models | Switches a custom client between its own names (**binding**) and real model ids (**direct**); a typed client's mode is its type's and this refuses for one |
+| `config_update` | config | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
+| `chat_rename` | chats | Sets a chat's title, as an operator's rename does ([below](#chat_rename)); it renames the chat in the gateway, not inside the client |
+| `session_budget` | spend | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
+| `run_open` | spend | Opens a **run** and mints its token — one budgeted group for a fleet that may span machines and keys ([below](#spanning-machines-and-keys)); returns the header to set on each agent. Optional `tokens` budget. Held in memory, cleared on restart |
+| `run_budget` | spend | Sets or clears (`tokens` 0) the budget on a run you opened, so the gateway refuses the run's next request on any of its keys over it |
+| `run_close` | spend | Forgets a run you opened: it stops grouping and gating new requests; the spend already recorded stays, and `run_usage` still reads it |
+| `pref_chat_naming` | prefs | Turns on or off whether the gateway names this client's chats (the title it asks a chat's own model for, under this client's key); matters only for a type whose chats the gateway names |
+| `pref_image_fit` | prefs | Turns image-fit on or off: on a Claude request carrying more than 20 images, each over 2000 px is downscaled so Claude does not refuse the request |
 
 The server also carries a short `instructions` block (`go doc
 ./internal/httpapi/agent`, `const instructions`) that a client may put before
@@ -85,7 +85,7 @@ The gateway separates the sessions by the id each request carries, needing no
 recording, and the orchestrator maps a session to the agent it launched by that
 id. For subscription fullness rather than token counts, use `usage`.
 
-**Budgeting one agent.** `session_budget` (the Spend class) puts a token
+**Budgeting one agent.** `session_budget` (the spend class) puts a token
 ceiling on one session by its id. Over it, that session's next request is
 refused with the same rate-limit error the key budget gives — a real per-agent
 gate, not only a readout, while the key's own budget still bounds the whole
@@ -100,7 +100,7 @@ key's.
 
 `agent_list` and `session_budget` reach only **one key's** sessions. When an
 orchestrator summons agents that run on other machines under their own keys, no
-key or session links them — so a **run** does. `run_open` (the Spend class)
+key or session links them — so a **run** does. `run_open` (the spend class)
 mints an unguessable run token, owned by the client that opened it, with an
 optional budget. The orchestrator gives each agent it summons that token as the
 header `X-Claudication-Run` — in Claude Code, through
@@ -144,19 +144,25 @@ operator grants on the client's page's **MCP authorization** card, each off
 until granted, each its own grant. A grant is a class, not a tool, so the set
 of grants stays small as tools multiply:
 
-| Class | Write tools | What it lets the agent do |
-|---|---|---|
-| **Models** | `model_bind`, `model_add`, `model_remove`, `model_mode` | Rebind its names, add and remove names of its own, and switch its naming mode — only to models it is allowed |
-| **Config** | `config_update` | Make its keyless update command |
-| **Chats** | `chat_rename` | Rename its conversations |
-| **Spend** | `session_budget`, `run_open`, `run_budget`, `run_close` | Ration its own spend — a session's, a run's |
-| **Preferences** | `pref_chat_naming`, `pref_image_fit` | Toggle its request-shaping options |
+The label is an action phrase — what granting it lets the agent do — so the
+card reads like an Android permission. The class **key** (`models`, `config`,
+`chats`, `spend`, `prefs`) is what is stored and never moves, so relabelling is
+a display change and a grant outlives it.
 
-Granular on purpose: the model tools change what the client *is*, while Spend
-only *rations* its own spend and never changes what it serves. An operator who
-wants a fleet orchestrator grants it **Spend** alone, without handing over the
-models or the config. A write tool whose class is not granted refuses and names
-it; the read tools, `run_usage` and `run_list` included, need none.
+| Class (label) | Key | Write tools | What granting it allows |
+|---|---|---|---|
+| **Change its model names** | `models` | `model_bind`, `model_add`, `model_remove`, `model_mode` | Rebind its names, add and remove names of its own, and switch its naming mode — only to models it is allowed |
+| **Update its config files** | `config` | `config_update` | Make its keyless update command |
+| **Rename its chats** | `chats` | `chat_rename` | Rename its conversations |
+| **Limit its spending** | `spend` | `session_budget`, `run_open`, `run_budget`, `run_close` | Ration its own spend — a session's, a run's |
+| **Change its request options** | `prefs` | `pref_chat_naming`, `pref_image_fit` | Toggle its request-shaping options |
+
+Granular on purpose: the model tools change what the client *is*, while the
+spend class only *rations* its own spend and never changes what it serves. An
+operator who wants a fleet orchestrator grants it **Limit its spending** alone,
+without handing over the models or the config. A write tool whose class is not
+granted refuses and names it; the read tools, `run_usage` and `run_list`
+included, need none.
 
 Model changes only ever reach models the operator allows this client: `model_bind`,
 `model_add` and `model_mode` take only what `model_list` offers, and `model_add`'s
@@ -190,7 +196,7 @@ Claude Code and Codex, `ctrl+l` in crush, `/models` in opencode.
 
 ## chat_rename
 
-`chat_rename` (the Chats class) stores the title as a manual one, so neither
+`chat_rename` (the chats class) stores the title as a manual one, so neither
 the gateway's titler nor the client's own naming request (Claude Code, crush
 and opencode name their chats) replaces it; it renames the chat in the gateway,
 not inside the client. Only a chat with requests from this client's key can be
