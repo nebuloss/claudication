@@ -41,12 +41,10 @@ type ClientJSON struct {
 	// carrying more than 20 images has each capped at 2000 px when Claude
 	// serves it (internal/relay/passes, ShrinkImages).
 	FitImages bool `json:"fit_images"`
-	// AgentManage is its "Agent may manage this client" switch: whether its
-	// own agent may change it through the MCP server (internal/httpapi/agent).
-	AgentManage bool `json:"agent_manage"`
-	// AgentBudget is its "Agent may manage token budgets" switch: whether its
-	// own agent may set its session and run budgets through the MCP server.
-	AgentBudget bool `json:"agent_budget"`
+	// Authorization is its MCP authorization: every grantable capability of the
+	// client's agent (internal/service/clients, Capabilities), each with
+	// whether this client holds it. The read tools need none and are not here.
+	Authorization []CapabilityJSON `json:"authorization"`
 	// RecordingUntil is when recording its content ends, while it is on
 	// (internal/service/capture).
 	RecordingUntil *time.Time `json:"recording_until,omitempty"`
@@ -101,11 +99,24 @@ type SlotJSON struct {
 	Removable bool `json:"removable"`
 }
 
+// CapabilityJSON is one grantable MCP capability and whether the client holds
+// it: what the client page's MCP authorization lists and toggles.
+type CapabilityJSON struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Description string `json:"description"`
+	Granted     bool   `json:"granted"`
+}
+
 // clientJSON is a client as the admin API reports it, its slots resolved.
 func (s *Admin) clientJSON(ctx context.Context, c store.Client, key KeyJSON) ClientJSON {
+	auth := make([]CapabilityJSON, 0, len(clients.Capabilities))
+	for _, ca := range clients.Capabilities {
+		auth = append(auth, CapabilityJSON{Key: ca.Key, Label: ca.Label, Description: ca.Desc, Granted: c.MayAgent(ca.Key)})
+	}
 	out := ClientJSON{KeyJSON: key, Type: c.Type, Accent: c.Accent, Mode: c.Mode, Disabled: c.DisabledAt != nil,
 		NameChats: c.NameChats || c.Spec().NamesItsChats,
-		FitImages: c.FitImages, AgentManage: c.AgentManage, AgentBudget: c.AgentBudget,
+		FitImages: c.FitImages, Authorization: auth,
 		Slots: make([]SlotJSON, 0, len(c.Slots))}
 	if c.DisabledAt != nil {
 		out.DisabledAt = c.DisabledAt.UTC().Format(time.RFC3339)
@@ -485,57 +496,32 @@ func (s *Admin) handleSetClientFitImages(w http.ResponseWriter, r *http.Request)
 	s.writeClient(w, r, c.ID, nil)
 }
 
-// handleSetClientAgentManage switches whether a client's own agent may change
-// it through the MCP server, from its next call: the key is read afresh on
-// every one. A warning, as switching a client off is: it hands a model the
-// operator's choice of what the client runs.
-func (s *Admin) handleSetClientAgentManage(w http.ResponseWriter, r *http.Request) {
+// handleSetClientGrant grants or revokes one MCP capability of a client's own
+// agent (internal/service/clients, Capabilities), from its next call: the key
+// is read afresh on every one. A warning, as switching a client off is: each
+// grant hands the agent something that was the operator's, from rebinding the
+// client's model names to rationing its spend.
+func (s *Admin) handleSetClientGrant(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.loadClient(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
-		Enabled *bool `json:"enabled"`
+		Capability string `json:"capability"`
+		Enabled    *bool  `json:"enabled"`
 	}
 	if !httpx.DecodeJSON(w, r, &body) {
 		return
 	}
-	if body.Enabled == nil {
-		httpx.WriteError(w, http.StatusBadRequest, httpx.KindInvalidRequest, switchUsage)
+	if body.Capability == "" || body.Enabled == nil {
+		httpx.WriteError(w, http.StatusBadRequest, httpx.KindInvalidRequest, grantUsage)
 		return
 	}
-	if s.clientError(w, s.store.SetClientAgentManage(r.Context(), c.ID, *body.Enabled), "switch agent management") {
+	if s.clientError(w, s.store.SetClientGrant(r.Context(), c.ID, body.Capability, *body.Enabled), "set client grant") {
 		return
 	}
-	s.log.Warn("client agent management switched", "id", c.ID, "name", c.Name, "enabled", *body.Enabled,
-		"ip", httpx.ClientIP(r.Context()))
-	s.writeClient(w, r, c.ID, nil)
-}
-
-// handleSetClientAgentBudget switches whether a client's own agent may set its
-// token budgets through the MCP server, from its next call. Separate from
-// agent management: budgeting only rations the client's own spend, so it is not
-// the same decision as letting the agent change what the client serves.
-func (s *Admin) handleSetClientAgentBudget(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.loadClient(w, r)
-	if !ok {
-		return
-	}
-	var body struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if !httpx.DecodeJSON(w, r, &body) {
-		return
-	}
-	if body.Enabled == nil {
-		httpx.WriteError(w, http.StatusBadRequest, httpx.KindInvalidRequest, switchUsage)
-		return
-	}
-	if s.clientError(w, s.store.SetClientAgentBudget(r.Context(), c.ID, *body.Enabled), "switch agent budgeting") {
-		return
-	}
-	s.log.Warn("client agent budgeting switched", "id", c.ID, "name", c.Name, "enabled", *body.Enabled,
-		"ip", httpx.ClientIP(r.Context()))
+	s.log.Warn("client grant set", "id", c.ID, "name", c.Name, "capability", body.Capability,
+		"enabled", *body.Enabled, "ip", httpx.ClientIP(r.Context()))
 	s.writeClient(w, r, c.ID, nil)
 }
 

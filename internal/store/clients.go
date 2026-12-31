@@ -465,33 +465,34 @@ func (s *Store) SetClientFitImages(ctx context.Context, keyID string, on bool) e
 	return nil
 }
 
-// SetClientAgentManage switches whether a client's own agent may change it
-// through the gateway's MCP server (internal/httpapi/agent). Any type may
-// have it: every one can reach the server with its key.
-func (s *Store) SetClientAgentManage(ctx context.Context, keyID string, on bool) error {
-	defer s.changed(live.Clients)
-	res, err := s.db.ExecContext(ctx, `UPDATE clients SET agent_manage = ? WHERE key_id = ?`, on, keyID)
-	if err != nil {
-		return fmt.Errorf("switch agent management: %w", err)
+// SetClientGrant grants or revokes one MCP capability for a client's own agent
+// (internal/service/clients, Capabilities): a row in client_grants per
+// capability allowed, none until the operator grants one, so the MCP server's
+// tool for it may run. Any type may hold any capability — every client reaches
+// the server with its key. An unknown capability is refused, as is an unknown
+// client.
+func (s *Store) SetClientGrant(ctx context.Context, keyID, capability string, on bool) error {
+	if !clients.ValidCapability(capability) {
+		return invalidClient("no such capability: " + capability)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	var one int
+	switch err := s.db.QueryRowContext(ctx, `SELECT 1 FROM clients WHERE key_id = ?`, keyID).Scan(&one); {
+	case errors.Is(err, sql.ErrNoRows):
 		return ErrClientNotFound
+	case err != nil:
+		return fmt.Errorf("find client: %w", err)
 	}
-	return nil
-}
-
-// SetClientAgentBudget switches whether a client's own agent may set its token
-// budgets (session and run) through the gateway's MCP server. Separate from
-// SetClientAgentManage because budgeting only rations the client's own spend;
-// any type may have it, each reaching the server with its key.
-func (s *Store) SetClientAgentBudget(ctx context.Context, keyID string, on bool) error {
 	defer s.changed(live.Clients)
-	res, err := s.db.ExecContext(ctx, `UPDATE clients SET agent_budget = ? WHERE key_id = ?`, on, keyID)
-	if err != nil {
-		return fmt.Errorf("switch agent budgeting: %w", err)
+	var err error
+	if on {
+		_, err = s.db.ExecContext(ctx,
+			`INSERT OR IGNORE INTO client_grants (key_id, capability) VALUES (?, ?)`, keyID, capability)
+	} else {
+		_, err = s.db.ExecContext(ctx,
+			`DELETE FROM client_grants WHERE key_id = ? AND capability = ?`, keyID, capability)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrClientNotFound
+	if err != nil {
+		return fmt.Errorf("set client grant: %w", err)
 	}
 	return nil
 }

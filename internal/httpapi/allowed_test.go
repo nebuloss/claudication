@@ -89,8 +89,10 @@ func TestAllowedModelsBoundEveryPath(t *testing.T) {
 		!strings.Contains(text, "claude-haiku-5") {
 		t.Errorf("list_models with sonnet not allowed: %s", text)
 	}
-	if err := st.SetClientAgentManage(ctx, c.ID, true); err != nil {
-		t.Fatal(err)
+	for _, ca := range []string{"bindings", "names"} {
+		if err := st.SetClientGrant(ctx, c.ID, ca, true); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, args := range []string{`{"name":"small","model":"claude-sonnet-5"}`, `{"name":"small","follows":"claude:sonnet"}`} {
 		if _, text, isErr := cl.tool("bind_model", args); !isErr || !strings.Contains(text, notAllowed) {

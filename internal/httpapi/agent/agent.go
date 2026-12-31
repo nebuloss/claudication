@@ -14,25 +14,30 @@
 // admin session, because what is offered is exactly that one client and
 // nothing past it.
 //
-// Three tiers:
+// The read tools are always there; every write tool needs the client granted
+// one capability (internal/service/clients, Capabilities), off by default, each
+// the operator's grant under the client's MCP authorization (client_grants in
+// schema.sql):
 //
-//	read    status, usage, list_models, client, chats, agents, run_usage,
-//	        name_chat — always
-//	manage  bind_model, add_model, remove_model, update_config — only while the
-//	        client's "Agent may manage this client" switch is on (agent_manage
-//	        in schema.sql), off by default: these change what the client is
-//	budget  set_session_budget, open_run, set_run_budget, close_run — only while
-//	        its "Agent may manage token budgets" switch is on (agent_budget),
-//	        off by default: these only ration the client's own spend, so they
-//	        are a narrower grant than manage and a switch of their own
+//	read      status, usage, list_models, client, chats, agents, run_usage,
+//	          name_chat — always, no grant
+//	bindings  bind_model — rebind a model name of the client's
+//	names     add_model, remove_model — add and remove its own model names
+//	config    update_config — make its update command
+//	budgets   set_session_budget, open_run, set_run_budget, close_run — ration
+//	          its own spend; a narrower grant than touching what it serves
+//
+// A capability is finer than one manage switch so an operator grants exactly
+// what a client's agent needs — a run's orchestrator can be let budget without
+// being let rewrite the client's models or config.
 //
 // Never anything else: not its limits, its key, its type, its enable switch,
-// not the accounts, other clients or the gateway's settings. Every manage or
-// budget call, allowed or refused, is logged at warn level as an admin change
-// is, and filed in the request log under the client (audit), where the
-// operator already looks at what a client did.
+// not the accounts, other clients or the gateway's settings. Every write call,
+// allowed or refused, is logged at warn level as an admin change is, and filed
+// in the request log under the client (audit), where the operator already looks
+// at what a client did.
 //
-// The manage and budget tools are listed whether or not their switch is on: a
+// The write tools are listed whether or not their capability is granted: a
 // client caches the list, this server pushes nothing to tell it the list
 // changed, and a tool that says why it is refused tells the agent who to ask,
 // where one that vanished says nothing.
@@ -114,7 +119,7 @@ type Deps struct {
 	// Enabled is the gateway switch, which status reports.
 	Enabled *settings.Switch
 	// On is the MCP server's own switch (Setting): off, /mcp answers 404 to
-	// every client, whatever its "Agent may manage" switch says.
+	// every client, whatever any client's MCP authorization grants.
 	On *settings.Switch
 	// Record files a row in the request log: a manage call's audit.
 	Record func(store.UsageEvent)
@@ -276,13 +281,13 @@ func (a *Agent) serve(w http.ResponseWriter, r *http.Request) {
 // the tools are for before it reads each one.
 const instructions = `These tools are about the client you are running in, as the claudication gateway serves it: its model names and what each serves, the models it may switch them to, its limits and usage, its chats, and — for an orchestrator — the sessions and runs of the agents it drives. "tools/list" is the full catalogue; this tells you where to start.
 
-Read first: "client" shows this client's model names and what each serves now; "list_models" what any of them may be switched to; "status" the gateway, this client's limits and usage, and whether you may manage it.
+Read first: "client" shows this client's model names and what each serves now; "list_models" what any of them may be switched to; "status" the gateway, this client's limits and usage, and which capabilities you are granted.
 
 "usage" says how full the subscriptions behind the gateway are, when they reset, and how much of them this client spent. To keep an eye on a task's cost, note the time it starts, then call usage with since set to it and the thresholds you care about: spent_at for what you spent (5 for 5%), used_at for how full the subscription is (80 for 80%); its alerts say which are crossed.
 
-Running a fleet of agents: "agents" lists this key's sessions, each with its tokens by model, so you can watch one and — with set_session_budget — cap it. When your agents span other machines or keys, "open_run" mints a run token; give each agent that token as the header it names, then read the whole fleet across every key with "run_usage" and cap it with set_run_budget, close_run to end it. "name_chat" titles a chat and needs no manage switch.
+Running a fleet of agents: "agents" lists this key's sessions, each with its tokens by model, so you can watch one and — with set_session_budget — cap it. When your agents span other machines or keys, "open_run" mints a run token; give each agent that token as the header it names, then read the whole fleet across every key with "run_usage" and cap it with set_run_budget, close_run to end it. "name_chat" titles a chat and needs no grant.
 
-Changing the client (bind_model, add_model, remove_model, update_config) needs the operator to have turned on "Agent may manage this client"; setting budgets (set_session_budget, open_run, set_run_budget, close_run) needs a separate switch, "Agent may manage token budgets", since a budget only rations spend and never changes what the client serves. Both are on the client's page, both off until turned on; "status" reports each, and until then those tools say so.
+Every write tool needs the operator to have granted this client one capability, under its MCP authorization: "Bindings" for bind_model, "Names" for add_model and remove_model, "Config" for update_config, "Budgets" for the budget tools (set_session_budget, open_run, set_run_budget, close_run). They are granted one at a time, so an orchestrator can be let budget a fleet without being let rewrite the client's models or config. All are off until granted; "status" reports which this client holds (agent_granted) and "client" the whole list, and until a capability is granted its tools refuse and say so.
 
 A model name serves every chat of this client. To switch only the chat you are in, use the client's own model picker instead: /model in Claude Code and Codex, ctrl+l in crush, /models in opencode.`
 

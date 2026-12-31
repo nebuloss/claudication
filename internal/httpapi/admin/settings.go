@@ -113,6 +113,9 @@ func (s *Admin) handleAdminModels(w http.ResponseWriter, r *http.Request) {
 // switchUsage is what an on/off endpoint says to a body of the wrong shape.
 const switchUsage = `expected {"enabled": true|false}`
 
+// grantUsage is what the grant endpoint says to a body of the wrong shape.
+const grantUsage = `expected {"capability": "...", "enabled": true|false}`
+
 // switchHandler serves one runtime switch: it stores the new state, logs it,
 // and answers it back under field, which is the name the config screen reads
 // it by.

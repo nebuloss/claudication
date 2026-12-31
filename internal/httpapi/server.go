@@ -259,7 +259,7 @@ func (s *Server) loadSwitches(ctx context.Context) {
 	// was one.
 	s.serving = settings.NewSwitch(s.store, gateway.Setting, true)
 	// On unless switched off, as it was before there was a switch; each
-	// client's "Agent may manage" still decides what its agent may change.
+	// client's MCP authorization still decides what its agent may do.
 	s.mcp = settings.NewSwitch(s.store, agent.Setting, true)
 	// On unless switched off: checking an account's models costs a few
 	// tokens a model, which the operator may not want spent.

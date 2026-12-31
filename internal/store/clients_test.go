@@ -298,56 +298,46 @@ func TestClientSwitchesAndConfigured(t *testing.T) {
 	}
 }
 
-// An agent may manage its client only once the operator says so, and the key
-// the MCP server authenticates with carries the switch.
-func TestClientAgentManageSwitch(t *testing.T) {
+// An agent may do a thing to its client only once the operator grants the
+// capability, and the key the MCP server authenticates with carries the grants.
+// Each capability stands alone: granting one leaves the others off.
+func TestClientGrants(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
 	c := makeClient(t, st, "box", "claude-code")
-	if k, _ := st.Key(ctx, c.ID); k.AgentManage {
-		t.Fatal("a new client lets its agent manage it")
+	if k, _ := st.Key(ctx, c.ID); len(k.AgentGrants) != 0 {
+		t.Fatalf("a new client already grants %v", k.AgentGrants)
 	}
-	if err := st.SetClientAgentManage(ctx, c.ID, true); err != nil {
+	if err := st.SetClientGrant(ctx, c.ID, "budgets", true); err != nil {
 		t.Fatal(err)
 	}
-	if k, _ := st.Key(ctx, c.ID); !k.AgentManage {
-		t.Error("switched on, the key does not say so")
+	// Budgets granted, and the other capabilities untouched: each is its own.
+	if k, _ := st.Key(ctx, c.ID); !k.MayAgent("budgets") || k.MayAgent("bindings") || k.MayAgent("config") {
+		t.Errorf("grant did not stand alone: %v", k.AgentGrants)
 	}
-	if err := st.SetClientAgentManage(ctx, c.ID, false); err != nil {
+	if err := st.SetClientGrant(ctx, c.ID, "bindings", true); err != nil {
 		t.Fatal(err)
 	}
-	if k, _ := st.Key(ctx, c.ID); k.AgentManage {
-		t.Error("switched off, still on")
+	if k, _ := st.Key(ctx, c.ID); !k.MayAgent("bindings") || !k.MayAgent("budgets") {
+		t.Errorf("a second grant dropped the first: %v", k.AgentGrants)
 	}
-	if err := st.SetClientAgentManage(ctx, "nope", true); !errors.Is(err, ErrClientNotFound) {
-		t.Errorf("an unknown client: %v", err)
-	}
-}
-
-// Budgeting is its own switch, independent of agent management: a client may
-// let its agent set budgets without letting it rebind models, and either way
-// the key the MCP server reads carries both flags.
-func TestClientAgentBudgetSwitch(t *testing.T) {
-	st := newTestStore(t)
-	ctx := context.Background()
-	c := makeClient(t, st, "box", "claude-code")
-	if k, _ := st.Key(ctx, c.ID); k.AgentBudget {
-		t.Fatal("a new client lets its agent set budgets")
-	}
-	if err := st.SetClientAgentBudget(ctx, c.ID, true); err != nil {
+	if err := st.SetClientGrant(ctx, c.ID, "budgets", false); err != nil {
 		t.Fatal(err)
 	}
-	// On, and the manage switch is untouched: the two are independent.
-	if k, _ := st.Key(ctx, c.ID); !k.AgentBudget || k.AgentManage {
-		t.Errorf("budget switch did not stand alone: budget %v, manage %v", k.AgentBudget, k.AgentManage)
+	if k, _ := st.Key(ctx, c.ID); k.MayAgent("budgets") || !k.MayAgent("bindings") {
+		t.Errorf("revoke hit the wrong capability: %v", k.AgentGrants)
 	}
-	if err := st.SetClientAgentBudget(ctx, c.ID, false); err != nil {
+	// Granting twice is idempotent, not an error or a duplicate row.
+	if err := st.SetClientGrant(ctx, c.ID, "bindings", true); err != nil {
 		t.Fatal(err)
 	}
-	if k, _ := st.Key(ctx, c.ID); k.AgentBudget {
-		t.Error("switched off, still on")
+	if k, _ := st.Key(ctx, c.ID); len(k.AgentGrants) != 1 {
+		t.Errorf("a repeat grant changed the set: %v", k.AgentGrants)
 	}
-	if err := st.SetClientAgentBudget(ctx, "nope", true); !errors.Is(err, ErrClientNotFound) {
+	if err := st.SetClientGrant(ctx, c.ID, "nope", true); !errors.Is(err, ErrInvalidClient) {
+		t.Errorf("an unknown capability: %v", err)
+	}
+	if err := st.SetClientGrant(ctx, "nope", "budgets", true); !errors.Is(err, ErrClientNotFound) {
 		t.Errorf("an unknown client: %v", err)
 	}
 }

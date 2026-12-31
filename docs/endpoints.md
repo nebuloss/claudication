@@ -25,7 +25,7 @@
 | `GET /admin/clients/{id}`, `…/usage`          | admin | One client, and what it used.              |
 | `PUT,DELETE /admin/clients/{id}/slots/{slot}` | admin | Bind, rename or remove a model name.       |
 | `GET /admin/clients/{id}/files?base=`         | admin | Its files, as the gateway writes them.     |
-| `POST /admin/clients/{id}/agent-manage`       | admin | Whether its agent may change it over MCP.  |
+| `POST /admin/clients/{id}/grant`              | admin | Grant or revoke one MCP capability.        |
 | `POST,DELETE /admin/clients/{id}/capture`     | admin | Record its content for a while, or stop.   |
 | `POST /admin/keys/{id}/{install,update}`      | admin | One install or update command.             |
 | `PATCH,DELETE /admin/keys/{id}`               | admin | Edit a client's limits, or delete it.      |

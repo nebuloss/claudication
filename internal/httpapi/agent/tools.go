@@ -26,14 +26,6 @@ const perChat = "A model name serves every chat of this client, on every machine
 	"To switch only the chat you are in, use the client's own model picker instead — /model in Claude Code and Codex, " +
 	"ctrl+l in crush, /models in opencode — and leave this alone."
 
-// manageNeeded says what a manage tool needs, at the head of its description;
-// budgetNeeded the same for a budgeting tool, which has its own switch.
-const manageNeeded = "Needs the client's \"Agent may manage this client\" switch, which only an administrator can turn on, " +
-	"on the client's page in the gateway's admin UI; without it this refuses and says so. "
-
-const budgetNeeded = "Needs the client's \"Agent may manage token budgets\" switch, which only an administrator can turn on, " +
-	"on the client's page in the gateway's admin UI; without it this refuses and says so. "
-
 // bindingSchema is a binding's two forms, as a tool takes them.
 const bindingProps = `"model": {"type": "string", "description": "A real model id from list_models, where it lists models, e.g. claude-opus-5-5 or gpt-6.1-sol. Give this or follows, not both."},
     "follows": {"type": "string", "description": "A model family from list_models, where it lists families, e.g. claude:opus, claude:sonnet, openai:sol. Give this or model, not both."}`
@@ -92,8 +84,9 @@ func (a *Agent) tools() []mcp.Tool {
 			Description: "This client as the gateway knows it: its name and type (Claude Code, Codex, crush, opencode " +
 				"or custom), the API it speaks, and each of its model names — the names its configuration asks for " +
 				"— with what each is bound to, the real model and provider that serves it now, and why not when it " +
-				"cannot be served. Also whether its agent may change it (the manage tools) and whether it takes " +
-				"model names of its own beyond its type's. Changes nothing.",
+				"cannot be served. Also its MCP authorization — each capability its agent may be granted, with whether " +
+				"this client holds it (authorization) — and whether it takes model names of its own beyond its type's. " +
+				"Changes nothing.",
 			InputSchema: json.RawMessage(`{"type": "object", "properties": {}, "additionalProperties": false}`),
 			Call:        a.client,
 		},
@@ -172,7 +165,7 @@ func (a *Agent) tools() []mcp.Tool {
 		},
 		{
 			Name: "bind_model", Title: "Switch a model name", Destructive: true,
-			Description: manageNeeded + "Binds one of this client's model names (from the client tool) to another model " +
+			Description: grantNeeded("bindings") + "Binds one of this client's model names (from the client tool) to another model " +
 				"or moving target from list_models; only what list_models offers is accepted — the models the operator " +
 				"allows this client, so the agent can only switch to allowed models. " + perChat +
 				" The client reads a model's limits from its configuration file, so after binding a name to a model " +
@@ -186,11 +179,11 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["name"],
   "additionalProperties": false
 }`),
-			Call: a.manage("bind_model", a.bindModel),
+			Call: a.need("bindings", "bind_model", a.bindModel),
 		},
 		{
 			Name: "add_model", Title: "Add a model name",
-			Description: manageNeeded + "Gives this client a model name of its own beside its type's, bound to a model " +
+			Description: grantNeeded("names") + "Gives this client a model name of its own beside its type's, bound to a model " +
 				"or moving target from list_models, which are the models the operator allows this client (the newest " +
 				"Claude Opus when neither is given), for its model " +
 				"picker to list — only on a type that takes them (the client tool says). The client lists it once its " +
@@ -204,11 +197,11 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["name"],
   "additionalProperties": false
 }`),
-			Call: a.manage("add_model", a.addModel),
+			Call: a.need("names", "add_model", a.addModel),
 		},
 		{
 			Name: "remove_model", Title: "Remove a model name", Destructive: true,
-			Description: manageNeeded + "Takes away a model name that was added to this client (add_model, or on its " +
+			Description: grantNeeded("names") + "Takes away a model name that was added to this client (add_model, or on its " +
 				"page); its type's own names stay. A chat still asking for the name is refused from its next " +
 				"request. Run update_config after, so the client's picker stops listing it.",
 			InputSchema: json.RawMessage(`{
@@ -219,11 +212,11 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["name"],
   "additionalProperties": false
 }`),
-			Call: a.manage("remove_model", a.removeModel),
+			Call: a.need("names", "remove_model", a.removeModel),
 		},
 		{
 			Name: "update_config", Title: "Update this client's configuration",
-			Description: manageNeeded + "Makes the one-line command that rewrites this client's configuration files " +
+			Description: grantNeeded("config") + "Makes the one-line command that rewrites this client's configuration files " +
 				"on a machine already set up with it: its model names, what each serves and each one's limits. The " +
 				"command is the admin page's Update config: it carries no key and keeps the key on the machine, " +
 				"works once, for fifteen minutes, and changes nothing on a machine never set up with this client. " +
@@ -239,11 +232,11 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["platform"],
   "additionalProperties": false
 }`),
-			Call: a.manage("update_config", a.updateConfig),
+			Call: a.need("config", "update_config", a.updateConfig),
 		},
 		{
 			Name: "set_session_budget", Title: "Budget one session", Destructive: true,
-			Description: budgetNeeded + "Sets a token budget on **one session** of this client — one chat, by its id from the " +
+			Description: grantNeeded("budgets") + "Sets a token budget on **one session** of this client — one chat, by its id from the " +
 				"agents or chats tool — so the gateway refuses that session's next request once it has spent that many " +
 				"tokens in the last " + limits.BudgetWindow.String() + ", with the same rate-limit error the key budget gives. For an orchestrator: a " +
 				"ceiling on one agent it manages, while the key's own budget still bounds the whole fleet. tokens is the " +
@@ -259,11 +252,11 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["tokens"],
   "additionalProperties": false
 }`),
-			Call: a.budget("set_session_budget", a.setSessionBudget),
+			Call: a.need("budgets", "set_session_budget", a.setSessionBudget),
 		},
 		{
 			Name: "open_run", Title: "Open a run", Destructive: true,
-			Description: budgetNeeded + "Opens a **run**: one budgeted group for a whole fleet of agents you are about to " +
+			Description: grantNeeded("budgets") + "Opens a **run**: one budgeted group for a whole fleet of agents you are about to " +
 				"summon, including peers on other machines under their own keys — which neither the key budget nor a " +
 				"session budget can span. Returns an unguessable run token. Give each agent you summon that token as the " +
 				"header " + api.HeaderRun + " (in Claude Code, ANTHROPIC_CUSTOM_HEADERS set in its env or settings before " +
@@ -279,11 +272,11 @@ func (a *Agent) tools() []mcp.Tool {
   },
   "additionalProperties": false
 }`),
-			Call: a.budget("open_run", a.openRun),
+			Call: a.need("budgets", "open_run", a.openRun),
 		},
 		{
 			Name: "set_run_budget", Title: "Budget a run", Destructive: true,
-			Description: budgetNeeded + "Sets or changes the token budget on a run you opened (open_run), by its token, so " +
+			Description: grantNeeded("budgets") + "Sets or changes the token budget on a run you opened (open_run), by its token, so " +
 				"the gateway refuses the run's next request — on any of the keys that carry it — once the run has spent " +
 				"that many tokens in the last " + limits.BudgetWindow.String() + ", with the same rate-limit error the key " +
 				"budget gives. tokens is the budget; 0 clears it (the run stays open and still groups). Only a run you " +
@@ -297,11 +290,11 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["run", "tokens"],
   "additionalProperties": false
 }`),
-			Call: a.budget("set_run_budget", a.setRunBudget),
+			Call: a.need("budgets", "set_run_budget", a.setRunBudget),
 		},
 		{
 			Name: "close_run", Title: "Close a run", Destructive: true,
-			Description: budgetNeeded + "Closes a run you opened (open_run), by its token: its budget stops being enforced " +
+			Description: grantNeeded("budgets") + "Closes a run you opened (open_run), by its token: its budget stops being enforced " +
 				"and later requests carrying the token are no longer grouped into it. The spend already recorded stays, so " +
 				"run_usage still reads it. Only a run you opened.",
 			InputSchema: json.RawMessage(`{
@@ -312,7 +305,7 @@ func (a *Agent) tools() []mcp.Tool {
   "required": ["run"],
   "additionalProperties": false
 }`),
-			Call: a.budget("close_run", a.closeRun),
+			Call: a.need("budgets", "close_run", a.closeRun),
 		},
 	}
 }
@@ -369,7 +362,7 @@ func (a *Agent) status(ctx context.Context, _ json.RawMessage) (any, error) {
 	}
 	out := map[string]any{
 		"gateway": map[string]any{"accepting": a.d.Enabled.On()},
-		"client":  map[string]any{"name": c.Name, "type": c.Type, "agent_may_manage": c.AgentManage, "agent_may_budget": c.AgentBudget},
+		"client":  map[string]any{"name": c.Name, "type": c.Type, "agent_granted": grantedKeys(c)},
 		"limits":  lim,
 		"usage":   use,
 	}
@@ -561,8 +554,7 @@ func (a *Agent) client(ctx context.Context, _ json.RawMessage) (any, error) {
 	out := map[string]any{
 		"id": c.ID, "name": c.Name, "type": t.ID, "type_label": t.Label, "api": apiTitle,
 		"mode":              c.Mode,
-		"agent_may_manage":  c.AgentManage,
-		"agent_may_budget":  c.AgentBudget,
+		"authorization":     authorization(c),
 		"takes_added_names": t.ExtraSlots != "",
 		"configured":        c.ConfiguredAt != nil,
 		"model_names":       names,
@@ -842,44 +834,14 @@ func (a *Agent) nameChat(ctx context.Context, args json.RawMessage) (any, error)
 // the name and model the audit row shows.
 type manageCall func(ctx context.Context, c store.Client, args json.RawMessage) (out any, name, model string, err error)
 
-// gate is the per-client switch a write tool needs on: whether it is on for a
-// client, and the refusal shown when it is off, which names the switch to turn
-// on.
-type gate struct {
-	on      func(store.Client) bool
-	refusal string
-}
-
-// A write tool is behind one of two switches. manageGate guards the tools that
-// change what the client is — its model bindings, its config. budgetGate guards
-// the tools that only ration its own spend. They are separate because budgeting
-// can never change what the client serves, so letting an agent do it is not the
-// same decision an operator makes in letting it rewrite the client.
-var (
-	manageGate = gate{
-		on: func(c store.Client) bool { return c.AgentManage },
-		refusal: "this client's agent may not change it: an administrator can turn on \"Agent may manage " +
-			"this client\" on its page in the gateway's admin UI. The read tools work without it.",
-	}
-	budgetGate = gate{
-		on: func(c store.Client) bool { return c.AgentBudget },
-		refusal: "this client's agent may not set its budgets: an administrator can turn on \"Agent may manage " +
-			"token budgets\" on its page in the gateway's admin UI. The read tools, run_usage included, work without it.",
-	}
-)
-
-// manage is a write tool behind manageGate; budget one behind budgetGate.
-func (a *Agent) manage(tool string, run manageCall) func(context.Context, json.RawMessage) (any, error) {
-	return a.gated(manageGate, tool, run)
-}
-
-func (a *Agent) budget(tool string, run manageCall) func(context.Context, json.RawMessage) (any, error) {
-	return a.gated(budgetGate, tool, run)
-}
-
-// gated is a write tool: refused unless the client's switch g is on, and every
-// call, refused or not, logged and filed in the request log.
-func (a *Agent) gated(g gate, tool string, run manageCall) func(context.Context, json.RawMessage) (any, error) {
+// need is a write tool gated on one MCP capability (internal/service/clients,
+// Capabilities): refused unless the operator has granted the client that
+// capability, and every call, refused or not, logged and filed in the request
+// log. A capability is finer than a single manage switch so an operator grants
+// exactly what a client's agent needs — a run's orchestrator can be let budget
+// (Budgets) without being let rewrite the client's models (Bindings, Names) or
+// its config (Config).
+func (a *Agent) need(capability, tool string, run manageCall) func(context.Context, json.RawMessage) (any, error) {
 	return func(ctx context.Context, args json.RawMessage) (any, error) {
 		c, err := a.self(ctx)
 		if err != nil {
@@ -887,15 +849,60 @@ func (a *Agent) gated(g gate, tool string, run manageCall) func(context.Context,
 		}
 		var out any
 		var name, model string
-		off := !g.on(c)
+		off := !c.MayAgent(capability)
 		if off {
-			err = mcp.Refuse(g.refusal)
+			err = mcp.Refuse(refuseGrant(capability))
 		} else {
 			out, name, model, err = run(ctx, c, args)
 		}
 		a.audit(ctx, c, tool, name, model, err, off)
 		return out, err
 	}
+}
+
+// refuseGrant is what a write tool says when its capability is not granted: it
+// names the capability by its label and where the operator grants it, and that
+// the read tools need none.
+func refuseGrant(capability string) string {
+	return "this client's agent is not granted \"" + capabilityLabel(capability) + "\": an administrator grants it " +
+		"under MCP authorization on the client's page in the gateway's admin UI. The read tools work without any grant."
+}
+
+// grantNeeded heads a write tool's description with the capability it needs.
+func grantNeeded(capability string) string {
+	return "Needs this client's \"" + capabilityLabel(capability) + "\" capability, which only an administrator can " +
+		"grant, under MCP authorization on the client's page in the gateway's admin UI; without it this refuses and says so. "
+}
+
+// capabilityLabel is a capability's short noun, or its key if it has none.
+func capabilityLabel(capability string) string {
+	if ca, ok := clients.Cap(capability); ok {
+		return ca.Label
+	}
+	return capability
+}
+
+// grantedKeys are the keys of the capabilities the client holds, in catalogue
+// order: what status reports so an agent sees at a glance what it may do.
+func grantedKeys(c store.Client) []string {
+	keys := []string{}
+	for _, ca := range clients.Capabilities {
+		if c.MayAgent(ca.Key) {
+			keys = append(keys, ca.Key)
+		}
+	}
+	return keys
+}
+
+// authorization is every grantable capability with its label and whether the
+// client holds it: the full catalogue the client tool reports, so an agent can
+// see what it could be granted, not only what it is.
+func authorization(c store.Client) []map[string]any {
+	out := make([]map[string]any, 0, len(clients.Capabilities))
+	for _, ca := range clients.Capabilities {
+		out = append(out, map[string]any{"key": ca.Key, "label": ca.Label, "granted": c.MayAgent(ca.Key)})
+	}
+	return out
 }
 
 // audit files a manage call in the request log, under the client: the place

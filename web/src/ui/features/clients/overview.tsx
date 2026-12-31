@@ -38,6 +38,7 @@ export function ClientOverview({
     <>
       <SetupCard client={client} types={types} config={config} onChanged={onChanged} />
       <SettingsCard client={client} onChanged={onChanged} keptDays={config?.recordings_kept_days ?? 0} />
+      <AuthorizationCard client={client} onChanged={onChanged} />
       <DeleteCard client={client} />
     </>
   )
@@ -80,16 +81,6 @@ function SettingsCard({
   const switchRecording = (on: boolean) =>
     run('record', async () => {
       await (on ? api.clients.record(c.id) : api.clients.stopRecording(c.id))
-      onChanged()
-    })
-  const switchAgent = (on: boolean) =>
-    run('agent', async () => {
-      await api.clients.setAgentManage(c.id, on)
-      onChanged()
-    })
-  const switchBudget = (on: boolean) =>
-    run('budget', async () => {
-      await api.clients.setAgentBudget(c.id, on)
       onChanged()
     })
   const setMode = (mode: 'binding' | 'direct') =>
@@ -148,28 +139,51 @@ function SettingsCard({
           clientId={c.id}
           keptDays={keptDays}
         />
+        <ErrorBanner error={error} />
+      </Stack>
+    </Card>
+  )
+}
 
-        {/* Off until the operator says so: with it, a model decides what this
-            client runs. The read tools need nothing, and nothing here reaches
-            its limits, its key, its type or any other client. */}
-        <SettingSwitch
-          checked={k.agent_manage}
-          onChange={(v) => void switchAgent(v)}
-          disabled={busy !== ''}
-          label="Agent may manage this client — lets its agent switch its models and update its config through the gateway's MCP server"
-          info="The agent inside this client reaches the gateway's MCP server with the client's own key. Without this it can read what the client serves, its limits and its chats, and name its chats. With it, it can also bind this client's model names to any model it is allowed on its Models page, add and remove names of its own, and make the client's keyless update command. Never its limits, its key, its switches, the accounts or another client. Every change it makes is in the request log, under this client."
-        />
+/**
+ * The client's MCP authorization: a switch per capability its own agent may be
+ * granted through the gateway's MCP server (internal/service/clients,
+ * Capabilities). Granular on purpose — an operator grants exactly what a
+ * client's agent needs, a fleet's budgets without the right to rewrite the
+ * client — so each is its own grant, not one "manage" switch.
+ */
+function AuthorizationCard({ client: c, onChanged }: { client: Client; onChanged: () => void }) {
+  const { busy, error, run } = useAction()
+  const k = c.wire
+  const grant = (capability: string, on: boolean) =>
+    run(capability, async () => {
+      await api.clients.setGrant(c.id, capability, on)
+      onChanged()
+    })
 
-        {/* A narrower grant than managing the client: a budget only caps the
-            client's own spend, never changing what it serves, so it is its own
-            switch. For an orchestrator that runs a fleet of agents. */}
-        <SettingSwitch
-          checked={k.agent_budget}
-          onChange={(v) => void switchBudget(v)}
-          disabled={busy !== ''}
-          label="Agent may manage token budgets — lets its agent cap the spend of its sessions and of a run (a fleet across machines) through the gateway's MCP server"
-          info="For an orchestrator running a fleet of agents. With this on, the client's agent can set a token ceiling on one of its sessions (set_session_budget) and open a run that groups agents across machines and keys and cap its combined spend (open_run, set_run_budget, close_run); over a ceiling, the gateway refuses with the same rate-limit error the key budget gives. It only ever restricts the client's own spend — never widens it, changes what it serves, or touches another client — which is why it is separate from managing the client. Reading a run (run_usage) needs nothing. Every change is in the request log, under this client."
-        />
+  return (
+    <Card title="MCP authorization">
+      <Stack>
+        {/* The read tools (status, usage, chats, the fleet's agents and run
+            usage…) need no grant; only the write tools below do, and nothing
+            here reaches the client's limits, its key, its type or any other
+            client. Every call an agent makes is in the request log, under this
+            client. */}
+        <Note>
+          Its agent reaches the gateway’s MCP server with the client’s own key. It can always read what the client
+          serves, its limits, usage and chats, and name a chat. Each switch below also lets it do one thing — and only
+          for this client.
+        </Note>
+        {k.authorization.map((cap) => (
+          <SettingSwitch
+            key={cap.key}
+            checked={cap.granted}
+            onChange={(v) => void grant(cap.key, v)}
+            disabled={busy !== ''}
+            label={cap.label}
+            info={cap.description}
+          />
+        ))}
         <ErrorBanner error={error} />
       </Stack>
     </Card>

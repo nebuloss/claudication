@@ -200,8 +200,8 @@ function TypedSetup({
           <Note>
             Each also registers the gateway&rsquo;s MCP server, <code>{gateway + types.mcpPath}</code>, under the name{' '}
             <code>claudication</code> and with this client&rsquo;s key: tools for its own agent to read what it
-            serves and its limits — and, with <em>Agent may manage this client</em> on, to switch its names and make
-            its update command. Your other MCP servers stay as they are.
+            serves and its limits — and, for each capability you grant under <em>MCP authorization</em>, to switch
+            its names, make its update command or budget its spend. Your other MCP servers stay as they are.
           </Note>
         </>
       )}
@@ -407,8 +407,9 @@ function CustomSetup({ client: c, types, gateway }: { client: Client; types: Cli
       <CopyField label="curl, Gemini API" value={curlGemini} />
       <Note>
         The gateway&rsquo;s MCP server gives an agent tools about this client: what its names serve, the models
-        it may use, its limits and usage, its chats — and, with <em>Agent may manage this client</em> on, switching
-        its names. Point an MCP client at it with the key as a bearer token.
+        it may use, its limits and usage, its chats — and, for each capability you grant under <em>MCP
+        authorization</em>, switching its names or budgeting its spend. Point an MCP client at it with the key as a
+        bearer token.
       </Note>
       <CopyField label="MCP server (Streamable HTTP)" value={`${gateway}${types.mcpPath}`} />
       <CopyField label="MCP header" value="Authorization: Bearer clc_…" />

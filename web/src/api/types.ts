@@ -794,6 +794,18 @@ export interface InstallState {
 }
 
 /** A client, and the key it holds. */
+/**
+ * One grantable MCP capability of a client's agent and whether the client holds
+ * it: what the client page's MCP authorization lists and toggles.
+ */
+export interface AgentCapability {
+  key: string
+  /** The short noun the UI shows: Bindings, Names, Config, Budgets. */
+  label: string
+  description: string
+  granted: boolean
+}
+
 export interface ClientWire extends ApiKey {
   type: string
   /** The colour it wears (brands/accents.ts), which tells it from another client of its type. */
@@ -810,18 +822,12 @@ export interface ClientWire extends ApiKey {
    */
   fit_images: boolean
   /**
-   * Whether its own agent may change it through the gateway's MCP server:
-   * rebind its names, add and remove its own, make its update command. Off
-   * until switched on; the read tools need nothing.
+   * Its MCP authorization: every capability its own agent may be granted
+   * through the gateway's MCP server (internal/service/clients, Capabilities),
+   * each with whether this client holds it. None until the operator grants one;
+   * the read tools need none.
    */
-  agent_manage: boolean
-  /**
-   * Whether its own agent may set its token budgets through the MCP server:
-   * ceilings on one of its sessions and on a run, the fleet it drives across
-   * machines. A separate switch from agent_manage because a budget only rations
-   * its own spend. Off until switched on.
-   */
-  agent_budget: boolean
+  authorization: AgentCapability[]
   /** While its content is being recorded, when that ends (internal/service/capture). */
   recording_until?: string
   configured_at?: string

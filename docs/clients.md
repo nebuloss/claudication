@@ -324,8 +324,8 @@ in your own copy to taste — 800k compacts rarely, 400k often.
 The gateway serves an MCP server at `<public url>/mcp`, on the relay's
 listener beside `/v1`: tools a client's own agent calls about that client —
 its model names and what each serves, the models it may switch them to, its
-limits and usage, and its chats. What the tools are, their read and **manage**
-tiers, the **Agent may manage this client** switch the writing ones need, and
+limits and usage, and its chats. What the tools are, the **capabilities** the
+writing ones need (the client's **MCP authorization**, granted one by one), and
 how each call is logged are in [mcp.md](mcp.md). This section is only what each
 typed client writes to register the server.
 

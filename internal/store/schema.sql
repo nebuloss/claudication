@@ -97,18 +97,6 @@ CREATE TABLE clients (
     -- (internal/relay/passes, ShrinkImages). Off unless switched on: it
     -- re-encodes the client's own pictures.
     fit_images    INTEGER NOT NULL DEFAULT 0,
-    -- Whether the client's own agent may change it through the gateway's MCP
-    -- server (internal/httpapi/agent): rebind its model names, add and
-    -- remove its own, and make its update command. Off unless switched on:
-    -- it hands a model the operator's choice of what the client runs.
-    agent_manage  INTEGER NOT NULL DEFAULT 0,
-    -- Whether the client's own agent may set token budgets through the MCP
-    -- server: ceilings on one of its sessions and on a run, the fleet it drives
-    -- across machines and keys (internal/httpapi/agent, internal/service/limits
-    -- Runs). Separate from agent_manage because these only ration the client's
-    -- own spend, never change what it serves or its config. Off unless switched
-    -- on.
-    agent_budget  INTEGER NOT NULL DEFAULT 0,
     -- The address its machine was set up with: the base the last install or
     -- update command it fetched wrote into its files. The MCP server's
     -- update_config writes that one again rather than guess one from the
@@ -162,6 +150,20 @@ CREATE TABLE client_slots (
     PRIMARY KEY (key_id, slot),
     UNIQUE (key_id, name),
     CHECK ((model = '') <> (follows = ''))
+) WITHOUT ROWID;
+
+-- What a client's own agent is allowed to do through the MCP server beyond
+-- reading: a row per capability granted (internal/service/clients,
+-- Capabilities), none until the operator grants it on the client's page. The
+-- MCP server gates each write tool on one (internal/httpapi/agent). A key is
+-- stored, never its label, so a capability can be relabelled without a
+-- migration. Replaced the agent_manage and agent_budget switches (047), which
+-- were too coarse: one grant each for binding names, adding names, config and
+-- budgets.
+CREATE TABLE client_grants (
+    key_id     TEXT NOT NULL REFERENCES clients (key_id) ON DELETE CASCADE,
+    capability TEXT NOT NULL,
+    PRIMARY KEY (key_id, capability)
 ) WITHOUT ROWID;
 
 ------------------------------------------------------------------ accounts

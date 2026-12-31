@@ -648,7 +648,7 @@ func TestAccountEndpointsRequireASession(t *testing.T) {
 		{http.MethodGet, "/admin/keys/x/models"},
 		{http.MethodPost, "/admin/keys/x/rotate"},
 		{http.MethodGet, "/admin/clients/x/files"},
-		{http.MethodPost, "/admin/clients/x/agent-manage"},
+		{http.MethodPost, "/admin/clients/x/grant"},
 		{http.MethodGet, "/admin/client-types"},
 		{http.MethodGet, "/admin/clients"},
 		{http.MethodPost, "/admin/clients"},

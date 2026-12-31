@@ -31,14 +31,14 @@ is `go doc ./internal/mcp`, and the tools and their handlers
 | `chats` | read | Its chats of the last week, most recent first: id, title, last activity |
 | `agents` | read | Its sessions of the last week, most recent first, each with tokens **by model** since a moment (`since`) and its context size — for an orchestrator, its managed agents ([below](#following-a-fleet-of-agents)); the shared per-key budget is reported once |
 | `run_usage` | read | A **run**'s spend (`open_run`), summed across every key and machine that carries its token, by agent and by model ([below](#spanning-machines-and-keys)); the whole run for the client that opened it, this key's own part for any other |
-| `name_chat` | read | Sets a chat's title, as an operator's rename does ([below](#name_chat)) — a write, but it needs no manage switch |
-| `bind_model` | manage | Binds one of its names to a model or target `list_models` offers; nothing else is accepted |
-| `add_model`, `remove_model` | manage | A name of its own for its picker, on a type that takes them; the type's own names stay |
-| `update_config` | manage | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
-| `set_session_budget` | budget | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
-| `open_run` | budget | Opens a **run** and mints its token — one budgeted group for a fleet that may span machines and keys ([below](#spanning-machines-and-keys)); returns the header to set on each agent. Optional `tokens` budget. Held in memory, cleared on restart |
-| `set_run_budget` | budget | Sets or clears (`tokens` 0) the budget on a run you opened, so the gateway refuses the run's next request on any of its keys over it |
-| `close_run` | budget | Forgets a run you opened: it stops grouping and gating new requests; the spend already recorded stays, and `run_usage` still reads it |
+| `name_chat` | read | Sets a chat's title, as an operator's rename does ([below](#name_chat)) — a write, but it needs no grant |
+| `bind_model` | Bindings | Binds one of its names to a model or target `list_models` offers; nothing else is accepted |
+| `add_model`, `remove_model` | Names | A name of its own for its picker, on a type that takes them; the type's own names stay |
+| `update_config` | Config | The client's **Update config** command (`unix` or `windows`), made as the page makes it: once, fifteen minutes, no key in it, for the address the client's machine was set up with. The agent runs it with its own shell |
+| `set_session_budget` | Budgets | A token budget on **one session** (a chat id), so the gateway refuses that session's requests over it — an orchestrator's ceiling on one agent it manages ([below](#following-a-fleet-of-agents)); `tokens` 0 clears it. Held in memory, cleared on restart |
+| `open_run` | Budgets | Opens a **run** and mints its token — one budgeted group for a fleet that may span machines and keys ([below](#spanning-machines-and-keys)); returns the header to set on each agent. Optional `tokens` budget. Held in memory, cleared on restart |
+| `set_run_budget` | Budgets | Sets or clears (`tokens` 0) the budget on a run you opened, so the gateway refuses the run's next request on any of its keys over it |
+| `close_run` | Budgets | Forgets a run you opened: it stops grouping and gating new requests; the spend already recorded stays, and `run_usage` still reads it |
 
 The server also carries a short `instructions` block (`go doc
 ./internal/httpapi/agent`, `const instructions`) that a client may put before
@@ -75,7 +75,7 @@ The gateway separates the sessions by the id each request carries, needing no
 recording, and the orchestrator maps a session to the agent it launched by that
 id. For subscription fullness rather than token counts, use `usage`.
 
-**Budgeting one agent.** `set_session_budget` (budget tier) puts a token
+**Budgeting one agent.** `set_session_budget` (the Budgets capability) puts a token
 ceiling on one session by its id. Over it, that session's next request is
 refused with the same rate-limit error the key budget gives — a real per-agent
 gate, not only a readout, while the key's own budget still bounds the whole
@@ -89,7 +89,7 @@ unaffected. A session with no budget of its own is bounded only by the key's.
 
 `agents` and `set_session_budget` reach only **one key's** sessions. When an
 orchestrator summons agents that run on other machines under their own keys, no
-key or session links them — so a **run** does. `open_run` (budget tier) mints
+key or session links them — so a **run** does. `open_run` (the Budgets capability) mints
 an unguessable run token, owned by the client that opened it, with an optional
 budget. The orchestrator gives each agent it summons that token as the header
 `X-Claudication-Run` — in Claude Code, through `ANTHROPIC_CUSTOM_HEADERS` in
@@ -124,28 +124,36 @@ client 404 (a JSON-RPC error saying where to turn it on), as a switched-off
 gateway does, whatever the client's own switch says; clients keep the server
 in their files, so turning it back on needs nothing reinstalled.
 
-## The manage and budget tiers
+## MCP authorization
 
-Two switches, each off for every client until the operator turns it on, each
-on the client's Settings card. The **manage** tools (`bind_model`, `add_model`,
-`remove_model`, `update_config`) work only while **Agent may manage this
-client** is on: they change what the client *is* — its model bindings, its
-config. The **budget** tools (`set_session_budget`, `open_run`,
-`set_run_budget`, `close_run`) work only while **Agent may manage token
-budgets** is on: they only *ration* the client's own spend, never changing what
-it serves, so they are a narrower grant and a switch of their own, for an
-operator who wants a fleet orchestrator without handing over the models.
+The read tools always work; every write tool needs the operator to have granted
+the client one **capability** on its page's **MCP authorization** card, each
+off until granted, each its own grant:
 
-Both tiers behave the same otherwise. Their tools are listed whether or not the
-switch is on — a client keeps its tool list, and this server tells it nothing
-later — and refuse with the switch off, saying who can turn it on. Nothing in
-either reaches a client's limits, key, type or enable switch, the accounts,
-another client or the gateway's settings. Every call, allowed or refused, is
-logged at warn level and filed in the **request log** under the client, path
-`/mcp/<tool>`, with the name and model it touched in the model column. A change
-made is its own kind of row — *Forwarded: no, a change*, its own entry in that
-column's filter — and is in no chart, total or refusal count; a refused one is
-a refusal like any other (403 with the switch off, 400 otherwise).
+| Capability | Write tools | What it lets the agent do |
+|---|---|---|
+| **Bindings** | `bind_model` | Rebind one of the client's model names |
+| **Names** | `add_model`, `remove_model` | Add and remove names of its own |
+| **Config** | `update_config` | Make its keyless update command |
+| **Budgets** | `set_session_budget`, `open_run`, `set_run_budget`, `close_run` | Ration its own spend — a session's, a run's |
+
+Granular on purpose: binding and adding names and config change what the client
+*is*, while budgeting only *rations* its own spend and never changes what it
+serves. An operator who wants a fleet orchestrator grants it **Budgets** alone,
+without handing over the models or the config. A write tool whose capability is
+not granted refuses and names it; the read tools, `run_usage` and `name_chat`
+included, need none.
+
+The write tools are listed whether or not their capability is granted — a
+client keeps its tool list, and this server tells it nothing later — and refuse
+when it is not, saying who can grant it. None of them reaches a client's limits,
+key, type or enable switch, the accounts, another client or the gateway's
+settings. Every call, allowed or refused, is logged at warn level and filed in
+the **request log** under the client, path `/mcp/<tool>`, with the name and
+model it touched in the model column. A change made is its own kind of row —
+*Forwarded: no, a change*, its own entry in that column's filter — and is in no
+chart, total or refusal count; a refused one is a refusal like any other (403
+when the capability is not granted, 400 otherwise).
 
 `update_config` writes the address the client's machine was set up with: the
 one the last install or update command it fetched carried, which the gateway
@@ -180,5 +188,5 @@ Checked live on 2026-10-22 against a throwaway gateway: Claude Code 2.1.308
 `mcp__claudication__*` and called `list_models` through the gateway, and
 `claude mcp list` showed it connected, and refused a wrong key with the 401;
 crush (v0.97.2) listed them as `mcp_claudication_*` and called the same tool.
-The manage tier refused `update_config` with the switch off, and with it on
+`update_config` refused without the **Config** capability, and with it granted
 handed back a command that, run, rewrote Claude Code's file keeping its key.

@@ -324,13 +324,9 @@ const clients = {
   createUpdate: (id: string, base: string) =>
     http.post<{ token: string; expires_at: string; commands: Record<string, string> }>(path`/admin/keys/${id}/update`, { base }),
 
-  /** Whether its own agent may change it through the gateway's MCP server. */
-  setAgentManage: async (id: string, enabled: boolean): Promise<ClientWire> =>
-    (await http.post<{ client: ClientWire }>(path`/admin/clients/${id}/agent-manage`, { enabled })).client,
-
-  /** Whether its own agent may set its token budgets through the MCP server. */
-  setAgentBudget: async (id: string, enabled: boolean): Promise<ClientWire> =>
-    (await http.post<{ client: ClientWire }>(path`/admin/clients/${id}/agent-budget`, { enabled })).client,
+  /** Grant or revoke one MCP capability of its agent (its MCP authorization). */
+  setGrant: async (id: string, capability: string, enabled: boolean): Promise<ClientWire> =>
+    (await http.post<{ client: ClientWire }>(path`/admin/clients/${id}/grant`, { capability, enabled })).client,
 
   /** Every model the gateway serves, each with whether a direct-mode client may ask for it. */
   models: async (id: string, signal?: AbortSignal): Promise<ModelSwitches> => {

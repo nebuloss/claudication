@@ -618,9 +618,11 @@ func TestUpgradeCarriesTheImageFitSwitch(t *testing.T) {
 	}
 }
 
-// Every client comes out of 039 with its agent unable to manage it, whatever
-// else it had: the switch is the operator's to turn on.
-func TestUpgradeLeavesAgentManagementOff(t *testing.T) {
+// Every client comes out of migration with its agent granted nothing, whatever
+// else it had: each capability is the operator's to grant (047 maps the old
+// agent_manage and agent_budget switches to grants, but a v28 client had
+// neither on).
+func TestUpgradeLeavesAgentGrantsEmpty(t *testing.T) {
 	ctx := context.Background()
 	p := filepath.Join(t.TempDir(), "v28.db")
 	db := buildOld(t, dsn(p), 28)
@@ -635,11 +637,11 @@ func TestUpgradeLeavesAgentManagementOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.AgentManage || k.ClientType == "" {
-		t.Errorf("the migrated client: agent_manage %v, type %q", k.AgentManage, k.ClientType)
+	if len(k.AgentGrants) != 0 || k.ClientType == "" {
+		t.Errorf("the migrated client: grants %v, type %q", k.AgentGrants, k.ClientType)
 	}
-	if err := st.SetClientAgentManage(ctx, f.keyKept, true); err != nil {
-		t.Errorf("the migrated client cannot be switched: %v", err)
+	if err := st.SetClientGrant(ctx, f.keyKept, "bindings", true); err != nil {
+		t.Errorf("the migrated client cannot be granted: %v", err)
 	}
 }
 

@@ -8,10 +8,10 @@ import { Card, CopyField, ErrorBanner, Muted, Note, SettingSwitch, Stack } from 
  *
  * Off, /mcp answers every client 404, as a switched-off gateway does (the
  * server's reasons are in internal/httpapi/agent): a client reports a server
- * that failed to connect and goes on without its tools. On, each client's
- * own "Agent may manage this client" switch still decides whether its agent
- * may change it; reading is every client's. The clients' files keep their
- * MCP entry either way, so turning it back on needs nothing reinstalled.
+ * that failed to connect and goes on without its tools. On, each client's own
+ * MCP authorization still decides what its agent may do; reading is every
+ * client's. The clients' files keep their MCP entry either way, so turning it
+ * back on needs nothing reinstalled.
  */
 export default function McpSettings({ config, onChanged }: { config: GatewayConfig; onChanged: () => void }) {
   const { busy, error, run } = useAction()
@@ -38,14 +38,14 @@ export default function McpSettings({ config, onChanged }: { config: GatewayConf
         >
           {on ? (
             <Note>
-              On. Every client may read its own: its names and what they serve, its limits and its chats. Changing
-              itself — rebinding a name, adding one, updating its config — still needs that client&rsquo;s{' '}
-              <em>Agent may manage this client</em>, on its page, which is off until you turn it on.
+              On. Every client may read its own: its names and what they serve, its limits and its chats. Each write
+              — rebinding a name, adding one, updating its config, budgeting its spend — still needs the matching
+              capability under that client&rsquo;s <em>MCP authorization</em>, on its page, each off until you grant it.
             </Note>
           ) : (
             <Note tone="warn">
-              Switched off. <code>{path}</code> answers every client 404, whatever its <em>Agent may manage</em>{' '}
-              switch says; a client reports the server as failed to connect and goes on without its tools. Clients
+              Switched off. <code>{path}</code> answers every client 404, whatever its <em>MCP authorization</em>{' '}
+              grants; a client reports the server as failed to connect and goes on without its tools. Clients
               keep the server in their files, so turning it back on needs nothing reinstalled: a new session
               connects again.
             </Note>

@@ -61,17 +61,24 @@ type APIKey struct {
 	// request (fit_images in schema.sql), read with the key for the request
 	// path as NameChats is.
 	FitImages bool
-	// AgentManage is the client's "Agent may manage this client" switch
-	// (agent_manage in schema.sql): whether its own agent may change it
-	// through the gateway's MCP server. Read with the key, since the MCP
-	// server authenticates with it and learns the switch from that lookup.
-	AgentManage bool
-	// AgentBudget is the client's "Agent may manage token budgets" switch
-	// (agent_budget in schema.sql): whether its own agent may set the session
-	// and run budgets through the MCP server. Separate from AgentManage because
-	// budgeting only rations the client's own spend. Read with the key, as
-	// AgentManage is.
-	AgentBudget bool
+	// AgentGrants is what the client's own agent may do through the gateway's
+	// MCP server beyond reading: the keys of the capabilities granted it
+	// (client_grants in schema.sql, internal/service/clients Capabilities),
+	// none until the operator grants one. Read with the key, since the MCP
+	// server authenticates with it and learns the grants from that lookup.
+	AgentGrants []string
+}
+
+// MayAgent reports whether the client's agent holds a capability
+// (internal/service/clients, Capabilities): whether the MCP server's tool for
+// it may run. Reading needs no grant and does not pass through here.
+func (k APIKey) MayAgent(capability string) bool {
+	for _, g := range k.AgentGrants {
+		if g == capability {
+			return true
+		}
+	}
+	return false
 }
 
 // NamesSlots reports whether the key's client asks for its own slot names
@@ -98,8 +105,7 @@ const keyColumns = `id, name, prefix, created_at, last_used_at, rate_limit, rate
 		COALESCE((SELECT c.mode FROM clients c WHERE c.key_id = api_keys.id), ''),
 		COALESCE((SELECT c.name_chats FROM clients c WHERE c.key_id = api_keys.id), 0),
 		COALESCE((SELECT c.fit_images FROM clients c WHERE c.key_id = api_keys.id), 0),
-		COALESCE((SELECT c.agent_manage FROM clients c WHERE c.key_id = api_keys.id), 0),
-		COALESCE((SELECT c.agent_budget FROM clients c WHERE c.key_id = api_keys.id), 0)`
+		COALESCE((SELECT group_concat(capability, char(31)) FROM client_grants g WHERE g.key_id = api_keys.id), '')`
 
 // scanKey reads one row selected with keyColumns. lead are destinations for
 // columns selected before them, as Authenticate's hash is.
@@ -116,17 +122,18 @@ func scanKeyAround(sc scanner, lead, trail []any) (APIKey, error) {
 		lastUsed      sql.NullInt64
 		periodSeconds int64
 		modelsOff     string
+		grants        string
 		mode          string
 	)
 	dest := append(append([]any{}, lead...), &key.ID, &key.Name, &key.Prefix, &createdAt,
 		&lastUsed, &key.RPMLimit, &periodSeconds, &key.TokenBudget, &modelsOff,
-		&key.SecretKept, &key.Disabled, &key.ClientType, &mode, &key.NameChats, &key.FitImages, &key.AgentManage,
-		&key.AgentBudget)
+		&key.SecretKept, &key.Disabled, &key.ClientType, &mode, &key.NameChats, &key.FitImages, &grants)
 	dest = append(dest, trail...)
 	if err := sc.Scan(dest...); err != nil {
 		return APIKey{}, err
 	}
 	key.ModelsOff = splitModels(modelsOff)
+	key.AgentGrants = splitModels(grants)
 	key.ClientMode = clients.Mode(mode)
 
 	key.RatePeriod = time.Duration(periodSeconds) * time.Second

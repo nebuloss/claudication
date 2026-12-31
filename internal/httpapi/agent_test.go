@@ -128,9 +128,17 @@ func TestMCPHandshakeAndTools(t *testing.T) {
 			t.Errorf("tools: %v", names)
 		}
 		sc, text, isErr := cl.tool("client", `{}`)
-		if isErr || sc["id"] != c.ID || sc["type"] != "claude-code" ||
-			sc["agent_may_manage"] != false || sc["agent_may_budget"] != false {
+		if isErr || sc["id"] != c.ID || sc["type"] != "claude-code" {
 			t.Fatalf("client: %s", text)
+		}
+		auth, ok := sc["authorization"].([]any)
+		if !ok || len(auth) == 0 {
+			t.Fatalf("client has no authorization list: %s", text)
+		}
+		for _, a := range auth {
+			if a.(map[string]any)["granted"] != false {
+				t.Errorf("a new client already grants a capability: %v", a)
+			}
 		}
 		first := sc["model_names"].([]any)[0].(map[string]any)
 		if first["name"] != "large" || first["slot"] != "main" || first["bound_follows"] != "claude:opus" {
@@ -248,9 +256,9 @@ func TestMCPRefusesAsV1Does(t *testing.T) {
 	}
 
 	// The MCP server's own switch: off, 404 for every client, its agent
-	// allowed to manage it or not, saying where to turn it on; a request
+	// granted a capability or not, saying where to turn it on; a request
 	// with no key is still 401, and /v1 is untouched.
-	if err := st.SetClientAgentManage(context.Background(), c.ID, true); err != nil {
+	if err := st.SetClientGrant(context.Background(), c.ID, "bindings", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.mcp.Set(context.Background(), false); err != nil {
@@ -274,7 +282,7 @@ func TestMCPRefusesAsV1Does(t *testing.T) {
 	}
 }
 
-// The manage tools refuse until the operator turns the client's switch on,
+// The write tools refuse until the operator grants the client each capability,
 // and every call, refused or not, is in the request log under the client.
 // Then a name binds only to what the client may be offered, an added name is
 // the client's own and removable where a type's are not, and update_config
@@ -286,8 +294,8 @@ func TestMCPManageTier(t *testing.T) {
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
 
 	_, text, isErr := cl.tool("bind_model", `{"name":"large","follows":"claude:sonnet"}`)
-	if !isErr || !strings.Contains(text, "Agent may manage this client") {
-		t.Fatalf("bind_model with the switch off: %v %s", isErr, text)
+	if !isErr || !strings.Contains(text, `not granted "Bindings"`) {
+		t.Fatalf("bind_model without the grant: %v %s", isErr, text)
 	}
 	if got, _ := st.Client(ctx, c.ID); got.Slots[0].Follows != "claude:opus" {
 		t.Errorf("a refused bind changed the slot: %+v", got.Slots[0])
@@ -316,8 +324,10 @@ func TestMCPManageTier(t *testing.T) {
 		t.Errorf("the refused call's audit: %v", got)
 	}
 
-	if err := st.SetClientAgentManage(ctx, c.ID, true); err != nil {
-		t.Fatal(err)
+	for _, ca := range []string{"bindings", "names", "config"} {
+		if err := st.SetClientGrant(ctx, c.ID, ca, true); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Only what the client may be offered: no account lists claude-opus-4.
 	if _, text, isErr := cl.tool("bind_model", `{"name":"large","model":"claude-opus-4"}`); !isErr || !strings.Contains(text, "not available to this client") {
@@ -591,8 +601,8 @@ func TestMCPAgents(t *testing.T) {
 	}
 }
 
-// set_session_budget puts a ceiling on one session, gated by the budget
-// switch; the gateway then refuses that session's requests over it, not
+// set_session_budget puts a ceiling on one session, gated by the Budgets
+// capability; the gateway then refuses that session's requests over it, not
 // another's, and the agents tool shows the budget and what is left.
 func TestMCPSessionBudget(t *testing.T) {
 	srv, st, url := mcpServer(t)
@@ -603,11 +613,11 @@ func TestMCPSessionBudget(t *testing.T) {
 	c, plain := newClient(t, st, "orch", "crush", nil)
 	cl := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + plain}
 
-	// The budget switch gates it, not the manage one: off, it refuses and says so.
-	if _, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage token budgets") {
-		t.Fatalf("set_session_budget without the switch: %v %s", isErr, text)
+	// The Budgets capability gates it: ungranted, it refuses and says so.
+	if _, text, isErr := cl.tool("set_session_budget", `{"chat_id":"sess-x","tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Budgets"`) {
+		t.Fatalf("set_session_budget without the grant: %v %s", isErr, text)
 	}
-	if err := st.SetClientAgentBudget(ctx, c.ID, true); err != nil {
+	if err := st.SetClientGrant(ctx, c.ID, "budgets", true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -675,8 +685,8 @@ func TestMCPSessionBudget(t *testing.T) {
 }
 
 // open_run mints a run a whole fleet carries across keys; the gateway sums and
-// gates it there, run_usage reads it, and close_run ends it — all at the budget
-// tier, its own switch apart from manage.
+// gates it there, run_usage reads it, and close_run ends it — all gated by the
+// Budgets capability, granted apart from the others.
 func TestMCPRun(t *testing.T) {
 	srv, st, url := mcpServer(t)
 	ctx := context.Background()
@@ -688,22 +698,22 @@ func TestMCPRun(t *testing.T) {
 	oc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + orchKey}
 	pc := mcpClient{t: t, url: url, header: "Authorization", value: "Bearer " + peerKey}
 
-	// The budget switch gates open_run, not the manage one: off, it refuses.
-	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage token budgets") {
-		t.Fatalf("open_run without the switch: %v %s", isErr, text)
+	// The Budgets capability gates open_run: ungranted, it refuses.
+	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Budgets"`) {
+		t.Fatalf("open_run without the grant: %v %s", isErr, text)
 	}
-	// Managing the client is a different, broader grant: on alone, it does not
-	// unlock budgeting — the whole point of the separate switch.
-	if err := st.SetClientAgentManage(ctx, orch.ID, true); err != nil {
+	// Another capability is a different grant: granting Bindings alone does not
+	// unlock budgeting — the whole point of a capability per thing.
+	if err := st.SetClientGrant(ctx, orch.ID, "bindings", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, "Agent may manage token budgets") {
-		t.Fatalf("open_run with only the manage switch on: %v %s", isErr, text)
+	if _, text, isErr := oc.tool("open_run", `{"tokens":1000}`); !isErr || !strings.Contains(text, `not granted "Budgets"`) {
+		t.Fatalf("open_run with only Bindings granted: %v %s", isErr, text)
 	}
-	if err := st.SetClientAgentBudget(ctx, orch.ID, true); err != nil {
+	if err := st.SetClientGrant(ctx, orch.ID, "budgets", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetClientAgentBudget(ctx, peer.ID, true); err != nil {
+	if err := st.SetClientGrant(ctx, peer.ID, "budgets", true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -787,7 +797,7 @@ func TestMCPRun(t *testing.T) {
 		}
 	}
 
-	// A peer cannot budget a run it did not open, even with its own manage on.
+	// A peer cannot budget a run it did not open, even with Budgets granted.
 	if _, ptext, isErr := pc.tool("set_run_budget", `{"run":"`+token+`","tokens":1}`); !isErr || !strings.Contains(ptext, "no open run of yours") {
 		t.Errorf("peer set_run_budget: %v %s", isErr, ptext)
 	}
@@ -820,30 +830,49 @@ func TestMCPCustomClientsChat(t *testing.T) {
 	}
 }
 
-// The admin side: the switch on the client's page, and the files the page
-// shows, which register the MCP server with the client's own key or the
-// variable it is in.
+// The admin side: the MCP authorization on the client's page — a capability
+// granted and reported, an unknown one and a malformed body refused — and the
+// files the page shows, which register the MCP server with the client's own key
+// or the variable it is in.
 func TestMCPAdminSwitchAndFiles(t *testing.T) {
 	srv, st, _, _, _, _ := twoUpstreams(t)
 	base, ck := adminAPI(t, srv)
 	c, _ := newClient(t, st, "laptop", "opencode", nil)
+	type cap struct {
+		Key     string `json:"key"`
+		Label   string `json:"label"`
+		Granted bool   `json:"granted"`
+	}
 	type page struct {
 		Client struct {
-			AgentManage bool `json:"agent_manage"`
+			Authorization []cap `json:"authorization"`
 		} `json:"client"`
 	}
-	if _, body := call(t, base, http.MethodGet, "/admin/clients/"+c.ID, "", ck); decode[page](t, body).Client.AgentManage {
-		t.Error("a new client's agent may manage it")
+	granted := func(body []byte, key string) (cap, bool) {
+		t.Helper()
+		for _, ca := range decode[page](t, body).Client.Authorization {
+			if ca.Key == key {
+				return ca, true
+			}
+		}
+		return cap{}, false
 	}
-	status, body := call(t, base, http.MethodPost, "/admin/clients/"+c.ID+"/agent-manage", `{"enabled":true}`, ck)
-	if status != http.StatusOK || !decode[page](t, body).Client.AgentManage {
-		t.Fatalf("switch on: %d %s", status, body)
+	_, body := call(t, base, http.MethodGet, "/admin/clients/"+c.ID, "", ck)
+	if ca, ok := granted(body, "bindings"); !ok || ca.Label != "Bindings" || ca.Granted {
+		t.Errorf("a new client's authorization: %+v (found %v)", ca, ok)
 	}
-	if k, _ := st.Key(context.Background(), c.ID); !k.AgentManage {
-		t.Error("the key does not carry the switch")
+	status, body := call(t, base, http.MethodPost, "/admin/clients/"+c.ID+"/grant", `{"capability":"bindings","enabled":true}`, ck)
+	if ca, _ := granted(body, "bindings"); status != http.StatusOK || !ca.Granted {
+		t.Fatalf("grant on: %d %s", status, body)
 	}
-	if status, _ := call(t, base, http.MethodPost, "/admin/clients/"+c.ID+"/agent-manage", `{}`, ck); status != http.StatusBadRequest {
-		t.Errorf("no value: %d", status)
+	if k, _ := st.Key(context.Background(), c.ID); !k.MayAgent("bindings") {
+		t.Error("the key does not carry the grant")
+	}
+	if status, _ := call(t, base, http.MethodPost, "/admin/clients/"+c.ID+"/grant", `{"enabled":true}`, ck); status != http.StatusBadRequest {
+		t.Errorf("no capability: %d", status)
+	}
+	if status, _ := call(t, base, http.MethodPost, "/admin/clients/"+c.ID+"/grant", `{"capability":"nope","enabled":true}`, ck); status != http.StatusBadRequest {
+		t.Errorf("an unknown capability: %d", status)
 	}
 
 	status, body = call(t, base, http.MethodGet, "/admin/clients/"+c.ID+"/files?base=https://gw.example/", "", ck)
