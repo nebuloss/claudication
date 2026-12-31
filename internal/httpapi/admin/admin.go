@@ -13,6 +13,7 @@ import (
 	"claudication/internal/config"
 	"claudication/internal/httpapi/httpx"
 	"claudication/internal/live"
+	"claudication/internal/mcp"
 	"claudication/internal/oauth"
 	"claudication/internal/pool"
 	"claudication/internal/provider"
@@ -62,6 +63,9 @@ type Admin struct {
 	normalize      Normalizer
 	// counts is each recording's turn count, for a chat's transcript.
 	counts turnCounts
+	// adminMCP is the admin MCP server (mcp.go), built once and mounted behind
+	// RequireAdmin like every other admin route.
+	adminMCP *mcp.Server
 }
 
 // Deps is what an Admin is built from. Every field is required.
@@ -155,7 +159,7 @@ type Models interface {
 
 // New builds an Admin with no session open.
 func New(d Deps) *Admin {
-	return &Admin{
+	s := &Admin{
 		cfg: d.Config, log: d.Log, store: d.Store, pool: d.Pool,
 		pending: d.Pending, poller: d.Poller,
 		serving: d.Serving, mcp: d.MCP, inflight: d.InFlight, protocols: d.Protocols,
@@ -165,6 +169,8 @@ func New(d Deps) *Admin {
 		availability: d.Availability, modelChecks: d.ModelChecks, running: d.Running,
 		hub: d.Hub, uptime: d.Uptime, capture: d.Capture, normalize: d.Normalize,
 	}
+	s.adminMCP = s.mcpServer()
+	return s
 }
 
 // Routes registers the admin API on mux.
@@ -252,7 +258,12 @@ func (s *Admin) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/models", admin(s.handleAdminModels))
 	mux.Handle("POST /admin/gateway", admin(s.switchHandler(s.serving, "gateway", "gateway_enabled")))
 	mux.Handle("POST /admin/model-checks", admin(s.switchHandler(s.modelChecks, "model checks", "model_checks_enabled")))
-	mux.Handle("POST /admin/mcp", admin(s.switchHandler(s.mcp, "mcp server", "mcp_enabled")))
+	mux.Handle("POST /admin/mcp/enabled", admin(s.switchHandler(s.mcp, "mcp server", "mcp_enabled")))
+	// The admin MCP server itself (mcp.go), behind the same RequireAdmin. Its
+	// path is /admin/mcp, not /mcp: the relay listener serves both roles in the
+	// default single-port setup, where /mcp is the client MCP's. The switch
+	// above moved to /admin/mcp/enabled so POST /admin/mcp reaches this server.
+	mux.Handle(adminMCPPath, admin(s.adminMCP.ServeHTTP))
 	mux.Handle("GET /admin/model-families", admin(s.handleModelFamilies))
 	mux.Handle("POST /admin/model-families/version", admin(s.handleFamilyVersion))
 	for p, sw := range s.models.Modes() {

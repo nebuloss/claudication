@@ -926,6 +926,80 @@ func TestMCPClientSettingsAndRuns(t *testing.T) {
 	}
 }
 
+// The admin MCP server on /admin/mcp: behind the same RequireAdmin as every
+// other admin route (no session, 401 before the server is reached), its read
+// tools answering over the admin session rather than a client key. It shares
+// the combined listener with the client MCP on /mcp without colliding.
+func TestAdminMCP(t *testing.T) {
+	srv, st, _, _, _, _ := twoUpstreams(t)
+	base, ck := adminAPI(t, srv)
+	c, _ := newClient(t, st, "laptop", "claude-code", nil)
+
+	post := func(body string, cookie *http.Cookie) (int, map[string]any) {
+		t.Helper()
+		status, b := call(t, base, http.MethodPost, "/admin/mcp", body, cookie)
+		var out map[string]any
+		if len(b) > 0 {
+			if err := json.Unmarshal(b, &out); err != nil {
+				t.Fatalf("%d %s: %v", status, b, err)
+			}
+		}
+		return status, out
+	}
+
+	// No admin session: RequireAdmin refuses before the MCP server is reached.
+	if status, _ := post(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, nil); status != http.StatusUnauthorized {
+		t.Fatalf("admin MCP with no session: %d", status)
+	}
+
+	// With the session: the handshake, then the read-only catalogue.
+	if status, out := post(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`, ck); status != http.StatusOK || out["result"] == nil {
+		t.Fatalf("admin MCP initialize: %d %v", status, out)
+	}
+	status, out := post(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, ck)
+	if status != http.StatusOK {
+		t.Fatalf("tools/list: %d %v", status, out)
+	}
+	var names []string
+	for _, tl := range out["result"].(map[string]any)["tools"].([]any) {
+		names = append(names, tl.(map[string]any)["name"].(string))
+	}
+	if strings.Join(names, ",") != "gateway_status,client_list,client_show,account_list" {
+		t.Errorf("admin tools: %v", names)
+	}
+
+	// gateway_status answers the switches and counts.
+	status, out = post(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gateway_status","arguments":{}}}`, ck)
+	if status != http.StatusOK {
+		t.Fatalf("gateway_status: %d %v", status, out)
+	}
+	sc := out["result"].(map[string]any)["structuredContent"].(map[string]any)
+	if sc["gateway_enabled"] == nil || sc["clients"].(float64) < 1 {
+		t.Errorf("gateway_status: %v", sc)
+	}
+
+	// client_list sees the client by id — an admin surface, not scoped to one.
+	status, out = post(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"client_list","arguments":{}}}`, ck)
+	if status != http.StatusOK {
+		t.Fatalf("client_list: %d %v", status, out)
+	}
+	var found bool
+	for _, cl := range out["result"].(map[string]any)["structuredContent"].(map[string]any)["clients"].([]any) {
+		if cl.(map[string]any)["id"] == c.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("client_list did not list %s", c.ID)
+	}
+
+	// client_show refuses an unknown id as a tool error, not a transport one.
+	status, out = post(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"client_show","arguments":{"client_id":"nope"}}}`, ck)
+	if status != http.StatusOK || out["result"].(map[string]any)["isError"] != true {
+		t.Errorf("client_show of an unknown id: %d %v", status, out)
+	}
+}
+
 // The admin side: the MCP authorization on the client's page — a capability
 // granted and reported, an unknown one and a malformed body refused — and the
 // files the page shows, which register the MCP server with the client's own key

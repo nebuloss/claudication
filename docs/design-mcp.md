@@ -3,8 +3,10 @@
 Status (2026-12-31): the **Client MCP** surface below is **implemented** —
 five classes, `domain_verb` names, the new `model_mode`, `run_list`,
 `pref_chat_naming` and `pref_image_fit` tools, and `chat_rename` gated under
-Chats; [`mcp.md`](mcp.md) documents it. Still **proposed**: the **Admin MCP**
-surface, and the client tools marked *deferred* below (`model_rename`,
+Chats; [`mcp.md`](mcp.md) documents it. The **Admin MCP** surface is **started**: it is mounted at `/admin/mcp` behind
+`RequireAdmin` with the read tools (`gateway_status`, `client_list`,
+`client_show`, `account_list`); its write tools are still to build. Still
+**proposed**: the client tools marked *deferred* below (`model_rename`,
 `config_show`, `chat_show`, `chat_unname`). Related:
 [`design-agent-budgets.md`](design-agent-budgets.md) (the budgets and runs this
 builds on).
@@ -133,6 +135,9 @@ admin surface is **not** split into least-privilege classes the way the client
 one is; its tools are grouped only for legibility. (A read-only admin token is
 a possible later refinement — see open decisions.)
 
+Shipped so far (reads): `gateway_status`, `client_list`, `client_show`,
+`account_list`. The rest below are proposed.
+
 Proposed tools, by group:
 
 - **Clients** — `client_list`, `client_show`, `client_create`, `client_edit`
@@ -157,14 +162,23 @@ Connecting a subscription account is an interactive browser consent
 click through the consent itself; so `account_connect_oauth` is a human-in-the-
 loop tool. `account_connect_key` (DeepSeek) is fully autonomous.
 
-### Auth — the one real open question
+### Auth — the admin port's own credential, reused
 
-Admin auth today is a session cookie opened by the password or a single-use
-sign-in link (`RequireAdmin`). An MCP client authenticates with a bearer token,
-so the admin MCP needs an **admin bearer credential**: a minted, revocable admin
-token the operator creates on the admin UI, sent as `Authorization: Bearer …`,
-carrying full admin rights. It is as sensitive as the admin password and should
-be mintable, listable and revocable, and off by default.
+No new credential. The gateway already splits into two listeners — a public
+(relay) port and an admin port (`admin-listen`) — so each site carries its own
+MCP and the admin MCP is simply reached by whatever reaches the admin interface:
+the admin session (`RequireAdmin`), opened by the password or a `login-url`
+link. The admin MCP sits behind that same `RequireAdmin`, and an MCP client
+authenticates by sending the admin session cookie as a header — the same token
+that reaches the admin UI. A non-browser MCP client sends no `Origin`, so
+`RequireAdmin`'s cross-site check (for the state it changes) passes it through.
+
+Path: `/admin/mcp`, not `/mcp`. In the default single-listener config the relay
+listener serves both roles, where a bare `/mcp` would collide with the client
+MCP; `/admin/mcp` is collision-free in both the split and combined topologies.
+
+A standing, longer-lived admin token (so a config file need not carry a session
+that a restart clears) is a possible later refinement, not part of v1.
 
 ---
 
@@ -183,10 +197,8 @@ be mintable, listable and revocable, and off by default.
 
 ## Open decisions
 
-1. **Admin bearer credential** — mint/list/revoke admin tokens on the admin UI;
-   off by default. Shape of the token and its storage.
-2. **Optional client tools** — keep or drop `chat_show`, `chat_unname`.
-3. **Read-only admin token** — worth a second admin credential kind that can
-   call only the admin read tools? Or full-rights only, v1.
-4. **Final tool/label names** — `domain_verb` throughout; exact verbs and the
-   class labels are a last pass.
+1. **Optional client tools** — keep or drop `chat_show`, `chat_unname`.
+2. **Standing admin token** — a later refinement over the session cookie, so an
+   admin MCP config need not carry a session a restart clears. Not v1.
+3. **Final tool/label names** — `domain_verb` throughout; exact verbs are a last
+   pass.

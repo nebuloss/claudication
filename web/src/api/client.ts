@@ -387,7 +387,7 @@ const gateway = {
   setServing: (enabled: boolean) => http.send('POST', '/admin/gateway', { body: { enabled } }),
 
   /** The MCP server's switch. */
-  setMCP: (enabled: boolean) => http.send('POST', '/admin/mcp', { body: { enabled } }),
+  setMCP: (enabled: boolean) => http.send('POST', '/admin/mcp/enabled', { body: { enabled } }),
   setModelChecks: (enabled: boolean) => http.send('POST', '/admin/model-checks', { body: { enabled } }),
 
   /**
